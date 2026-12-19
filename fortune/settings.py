@@ -68,6 +68,8 @@ class CollectorSettings(ConfigSection):
     astronomy: bool = True
     weibo: bool = True
     toutiao: bool = True
+    baidu: bool = True
+    zhihu: bool = True
     google_news: bool = True
     bbc: bool = True
     guardian: bool = True
