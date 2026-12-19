@@ -1,4 +1,5 @@
 import os
+from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from typing import Literal
 
@@ -6,6 +7,9 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+
+
+PRIVATE_NETWORKS = tuple(IPv4Network(cidr) for cidr in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 
 class ConfigurationError(ValueError):
@@ -20,6 +24,7 @@ class AISettings(ConfigSection):
     base_url: str
     model: str
     auth: Literal['bearer', 'api-key', 'x-api-key', 'none'] = 'bearer'
+    allow_private_http: bool = Field(default=False, strict=True)
     timeout_seconds: float = Field(gt=0, le=300)
     attempts: int = Field(ge=1, le=5)
     temperature: float | None = Field(default=None, ge=0, le=2)
@@ -30,10 +35,19 @@ class AISettings(ConfigSection):
             url = httpx.URL(self.base_url)
         except httpx.InvalidURL:
             raise ConfigurationError('请检查 config.yaml 的 ai.base_url。') from None
-        local_http = url.scheme == 'http' and url.host in ('localhost', '127.0.0.1', '::1')
-        if (not url.host or url.userinfo or url.query or url.fragment
-                or (url.scheme != 'https' and not local_http)):
-            raise ConfigurationError('请使用 HTTPS 或本机 HTTP 地址，不要在地址中填写凭据、查询参数或片段。')
+        if not url.host or url.scheme not in ('https', 'http'):
+            raise ConfigurationError('ai.base_url 需要包含 https:// 或 http:// 和主机地址。')
+        if url.userinfo or url.query or url.fragment:
+            raise ConfigurationError('ai.base_url 不能包含凭据、查询参数或片段。')
+        if url.scheme == 'http' and url.host not in ('localhost', '127.0.0.1', '::1'):
+            try:
+                address = IPv4Address(url.host)
+            except ValueError:
+                raise ConfigurationError('非本机域名或 IPv6 地址请使用 HTTPS。') from None
+            if not any(address in network for network in PRIVATE_NETWORKS):
+                raise ConfigurationError('非私网 IPv4 地址请使用 HTTPS。')
+            if not self.allow_private_http:
+                raise ConfigurationError('局域网 HTTP 会明文传输密钥和内容。请使用 HTTPS，或在可信内网将 config.yaml 的 ai.allow_private_http 设为 true。')
         path = url.path.rstrip('/')
         if not path.endswith('/chat/completions'):
             path += '/chat/completions'

@@ -34,7 +34,8 @@ AI_API_KEY=替换为该服务的密钥
 
 使用本机 Ollama 时，先安装并启动对应模型，然后在 `ai` 下设置 `base_url: http://127.0.0.1:11434/v1`、`model: qwen3:8b`、`auth: none`。免密模式不读取密钥。
 
-- 地址保留服务商要求的版本路径，程序自动追加 `/chat/completions`。也可直接填写以该路径结尾的完整地址。远程服务使用 HTTPS，本机回环地址可用 HTTP。
+- 地址保留服务商要求的版本路径，程序自动追加 `/chat/completions`。也可直接填写以该路径结尾的完整地址。优先使用 HTTPS，本机回环地址可用 HTTP。
+- 局域网模型若只提供 HTTP，在 `config.yaml` 的 `ai` 下添加 `allow_private_http: true`，与 `base_url` 同级。此项默认关闭，仅适用于直接填写的 `10.0.0.0/8`、`172.16.0.0/12` 和 `192.168.0.0/16` 私网地址。HTTP 明文传输密钥和内容，仅限可信网络。GitHub 托管运行器默认无法访问本地局域网。
 - 默认 `bearer` 发送 `Authorization: Bearer …`。`api-key` 或 `x-api-key` 直接使用相应的请求头；`none` 不发送任何密钥。更换服务商时请一起更换密钥。
 - 迁移旧配置：将原顶层模型参数或环境变量 `AI_BASE_URL`、`AI_MODEL`、`AI_AUTH` 的值移入 `config.yaml` 的 `ai` 节点，并将 `OPENAI_API_KEY` 改名为 `AI_API_KEY`。旧变量不再生效，程序不会自动选择服务商。
 - `weather`、`collectors`、`push`、`schedule` 为后续功能预留，目前只校验格式。天气和推送密钥暂时可留空。
