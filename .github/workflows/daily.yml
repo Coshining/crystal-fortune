@@ -1,12 +1,14 @@
 name: 水晶佩戴报告
 
 on:
+  schedule:
+    - cron: '30 23 * * *'
   workflow_dispatch:
     inputs:
       period:
         description: 报告周期
         type: choice
-        options: [daily]
+        options: [daily, weekly, monthly]
         default: daily
       date:
         description: 北京日期 YYYY-MM-DD，留空使用今天
@@ -22,6 +24,8 @@ concurrency:
 
 jobs:
   generate:
+    outputs:
+      artifact: ${{ steps.files.outputs.artifact }}
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -36,12 +40,20 @@ jobs:
           key: skyfield-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
       - name: 采集、分析与校验
         env:
-          REPORT_PERIOD: ${{ inputs.period }}
+          REPORT_PERIOD: ${{ github.event_name == 'schedule' && 'auto' || inputs.period }}
           REPORT_DATE: ${{ inputs.date }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           QWEATHER_API_KEY: ${{ secrets.QWEATHER_API_KEY }}
         run: bash scripts/daily.sh
+      - name: 检查可归档报告
+        id: files
+        if: ${{ !cancelled() }}
+        run: |
+          if compgen -G 'outbox/*.md' > /dev/null; then
+            echo "artifact=reports-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.files.outputs.artifact != '' }}
         with:
           name: reports-${{ github.run_attempt }}
           path: outbox/*.md
@@ -56,8 +68,9 @@ jobs:
 
   archive:
     needs: generate
+    if: ${{ !cancelled() && needs.generate.outputs.artifact != '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -66,12 +79,19 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
       - uses: actions/download-artifact@v4
         with:
-          name: reports-${{ github.run_attempt }}
+          name: ${{ needs.generate.outputs.artifact }}
           path: outbox
       - name: 提交本次报告
+        id: save
         env:
           ARCHIVE_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash scripts/archive.sh
+      - uses: astral-sh/setup-uv@v6
+      - name: 通知首次归档的周期
+        env:
+          REPORT_REVISION: ${{ steps.save.outputs.revision }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+        run: bash scripts/notify.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

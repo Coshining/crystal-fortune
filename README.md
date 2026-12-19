@@ -11,6 +11,20 @@
 
 生成与归档的文件日志作为制品保留 30 天。公开仓库的报告和来源也会公开，私有仓库需登录并具备读取权限。
 
+## Server酱个人微信
+
+在 [Server酱 Turbo](https://sct.ftqq.com/) 登录并绑定微信，按后台提示启用微信通道，把以 `SCT` 开头的 SendKey 保存为 Actions Secret `SERVERCHAN_SENDKEY`，再把 `config.yaml` 的 `push.serverchan` 设为 `true`。关闭或省略 `push` 只归档。建议首次用未归档的日期试跑。
+
+只在首次成功提交该周期后发送清单和固定到该次提交的报告链接。本地运行不推送。重跑只更新报告，即使上次关闭推送或发送失败也不会自动补发，避免超时后重复通知；失败时查看 `notify.log`，可手动分享报告链接。
+
+## 北京时间调度
+
+默认分支每天 UTC 23:30（北京时间次日 07:30）触发，以实际运行的上海日期计算，可能延迟。Fork 后需启用定时工作流。`schedule.timezone` 固定为 `Asia/Shanghai`，`schedule.daily` 控制日报。省略整个 `schedule` 只自动生成日报。手动指定周期不受开关限制。工作流串行执行，若短时间提交多次，GitHub 可能替换尚在排队的运行。
+
+`schedule.weekly` 启用后每周一增加周报。选择 `weekly`，传入周内任一天，归档为 `reports/周一日期-weekly.md`，覆盖周一至周日。
+
+`schedule.monthly` 启用后每月 1 日增加月报。选择 `monthly`，传入月内任一天，归档为 `reports/月初日期-monthly.md`，覆盖整月。配置 `schedule` 时同时填写时区和三个布尔开关。周一恰逢月首会分别生成、归档和通知，失败周期可单独补跑。每份报告单独调用模型。
+
 ## 本地试跑
 
 安装 [uv](https://docs.astral.sh/uv/)，按下方说明配置模型服务后，在仓库根目录运行。首次运行会下载 Python 3.11 和依赖。每次生成日报都会调用配置的模型。
@@ -19,6 +33,9 @@
 | --- | --- | --- |
 | 生成今天的日报 | `./scripts/daily.ps1` | `bash scripts/daily.sh` |
 | 指定日期 | `./scripts/daily.ps1 -Date 2026-12-22` | `bash scripts/daily.sh --date 2026-12-22` |
+| 指定周 | `./scripts/daily.ps1 -Period weekly -Date 2027-01-01` | `bash scripts/daily.sh --period weekly --date 2027-01-01` |
+| 指定月 | `./scripts/daily.ps1 -Period monthly -Date 2028-02-29` | `bash scripts/daily.sh --period monthly --date 2028-02-29` |
+| 按开关运行 | `./scripts/daily.ps1 -Period auto` | `bash scripts/daily.sh --period auto` |
 
 ## 自定义模型服务
 
