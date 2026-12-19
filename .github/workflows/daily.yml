@@ -63,7 +63,15 @@ jobs:
         if: always()
         with:
           name: generate-logs-${{ github.run_attempt }}
-          path: logs/
+          path: logs/*.log
+          retention-days: 30
+      - name: 上传 AI 归档（仅限主动开启的私有仓库）
+        uses: actions/upload-artifact@v4
+        if: ${{ always() && github.event.repository.visibility == 'private' && vars.UPLOAD_AI_LOGS == 'true' }}
+        with:
+          name: ai-logs-${{ github.run_attempt }}
+          path: logs/ai/**/*.json
+          if-no-files-found: ignore
           retention-days: 30
 
   archive:
@@ -96,5 +104,5 @@ jobs:
         if: always()
         with:
           name: archive-logs-${{ github.run_attempt }}
-          path: logs/
+          path: logs/*.log
           retention-days: 30
