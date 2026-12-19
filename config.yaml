@@ -1,4 +1,30 @@
-base_url: https://api.openai.com/v1
-model: gpt-4.1-mini
-timeout_seconds: 90
-attempts: 3
+# 正式运行前填写同一服务商的地址和模型 ID。密钥只放在 .env 或 Secrets。
+ai:
+  base_url: ""
+  model: ""
+  auth: bearer  # bearer、api-key、x-api-key 或 none（免密）
+  timeout_seconds: 90
+  attempts: 3
+  # 不配置时由服务商决定，按模型能力启用。
+  # temperature: 0.7
+  # max_tokens: 4096
+
+# 以下为后续功能预留，当前仅校验格式，不触发采集、推送或定时任务。
+weather:
+  city: 上海
+  location_id: "101020100"
+
+collectors:
+  domestic: true
+  international: true
+  weather: true
+  astronomy: true
+
+push:
+  serverchan: true
+
+schedule:
+  timezone: Asia/Shanghai
+  daily: true
+  weekly: true
+  monthly: true

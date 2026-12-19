@@ -5,18 +5,11 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 
 from .collectors import Observations
 from .report import Daily
-
-
-class Settings(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    base_url: str = Field(pattern=r'^https://[^\s?#@]+$')
-    model: str = Field(min_length=1)
-    timeout_seconds: float = Field(gt=0, le=300)
-    attempts: int = Field(ge=1, le=5)
+from .settings import AISettings
 
 
 class Message(BaseModel):
@@ -27,6 +20,8 @@ class Message(BaseModel):
 class Request(BaseModel):
     model: str
     messages: list[Message]
+    temperature: float | None = None
+    max_tokens: int | None = None
 
 
 class Choice(BaseModel):
@@ -37,23 +32,27 @@ class Completion(BaseModel):
     choices: list[Choice] = Field(min_length=1)
 
 
-def analyze(facts: Observations, settings: Settings, key: SecretStr, client: httpx.Client) -> Daily:
+def analyze(facts: Observations, settings: AISettings, key: SecretStr | None, client: httpx.Client) -> Daily:
+    endpoint = settings.endpoint()
+    headers = settings.headers(key)
     knowledge = Path('docs/水晶运势-每日分析提示词-整合版.md').read_text(encoding='utf-8')
     template = Path('prompt.txt').read_text(encoding='utf-8-sig')
     schema = json.dumps(Daily.model_json_schema(), ensure_ascii=False)
     prompt = template.replace('{{整合版}}', knowledge).replace('{{输出结构}}', schema)
     # 采集内容只进入用户数据消息，不插入系统指令。
-    request = Request(model=settings.model, messages=[Message(role='system', content=prompt),
-                      Message(role='user', content=facts.model_dump_json())])
-    headers = httpx.Headers([('Authorization', 'Bearer ' + key.get_secret_value()),
-                             ('Content-Type', 'application/json')])
+    request = Request(model=settings.model, temperature=settings.temperature, max_tokens=settings.max_tokens,
+                      messages=[Message(role='system', content=prompt),
+                                Message(role='user', content=facts.model_dump_json())])
+    payload = request.model_dump_json(exclude_none=True).encode()
     for attempt in range(1, settings.attempts + 1):
         try:
-            response = client.post(settings.base_url.rstrip('/') + '/chat/completions', headers=headers,
-                                   content=request.model_dump_json().encode(), timeout=settings.timeout_seconds)
+            response = client.post(endpoint, headers=headers, content=payload, timeout=settings.timeout_seconds)
             response.raise_for_status()
             result = Completion.model_validate_json(response.content)
-            report = Daily.model_validate_json(result.choices[0].message.content)
+            content = result.choices[0].message.content.strip()
+            if content.startswith('```') and content.endswith('```'):
+                content = content[3:-3].removeprefix('json').strip()
+            report = Daily.model_validate_json(content)
             report.check(knowledge)
             return report
         except httpx.HTTPStatusError as error:
