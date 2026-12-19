@@ -1,0 +1,75 @@
+import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from typing import Annotated
+
+from .collectors import Observations
+
+Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, pattern=r'^[^\r\n|<>]+$')]
+Tag = Annotated[str, StringConstraints(pattern=r'^#[^#\s<>]+$')]
+NOTICE = '仅供文化与心理层面参考，不构成医疗、投资或决策建议。'
+
+
+class Recommendation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: Line
+    scene: Line
+    reason: Line
+    identity: Line
+    symbolism: Line = Field(pattern='常被联想为')
+    wear: Line
+    care: Line
+
+
+class Daily(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    recommendations: list[Recommendation] = Field(min_length=1, max_length=3)
+    overview: Line
+    basis: Line
+    caution: Line
+    title: Line = Field(max_length=20)
+    body: str = Field(min_length=150, max_length=300)
+    tags: list[Tag] = Field(min_length=5, max_length=8)
+
+    def check(self, knowledge: str) -> None:
+        # 从同一份知识库提取标准名，避免单独维护一份容易过期的名单。
+        library = knowledge.split('### 1. 水晶属性库', 1)[1].split('### 2.', 1)[0]
+        rows = re.findall(r'^\| ([^|]+?) \||^- ([^：]+)：', library, re.MULTILINE)
+        allowed = {part.strip() for row in rows for cell in row if cell
+                   for part in cell.split('（')[0].split('/') if part.strip() != '水晶'}
+        names = {item.name for item in self.recommendations}
+        if not names <= allowed or len(names) != len(self.recommendations):
+            raise ValueError('品种重复或未收录')
+        if not all(name in self.body for name in names):
+            raise ValueError('文案未包含推荐品种')
+        if re.search(r'包治|治病|治愈疾病|转运|改命|招财|防辐射|助眠|替代治疗|保证收益|一定会|https?://|[<>]', self.model_dump_json()):
+            raise ValueError('文案超出发布边界')
+
+    def markdown(self, facts: Observations) -> str:
+        lines = [f'# {facts.day} 水晶佩戴日报', '',
+                 f'节气：{facts.solar_term}（{facts.term_start} 起，sxtwl）',
+                 '', '缺失项：' + ('、'.join(facts.missing) or '无'), '',
+                 '## 一、简洁清单版', '', '| 优先级 | 水晶 | 适用场景 | 一句话理由 |',
+                 '|---|---|---|---|']
+        for rank, item in enumerate(self.recommendations, 1):
+            lines.append(f'| {rank} | {item.name} | {item.scene} | {item.reason} |')
+        lines.extend(['', '## 二、详细分析版', '', f'本期能量总览（文化语境）：{self.overview}',
+                      '', f'推导依据：{self.basis}'])
+        for item in self.recommendations:
+            lines.extend(['', f'### {item.name} · {item.scene}', '', f'{item.identity}。{item.symbolism}',
+                          '', f'佩戴：{item.wear}', '', f'保养：{item.care}'])
+        lines.extend(['', f'避雷提示：{self.caution}', '', f'免责声明：{NOTICE}', '',
+                      '## 三、小红书文案版', '', f'### {self.title}', '', self.body, '', ' '.join(self.tags), ''])
+        return '\n'.join(lines)
+
+
+def save(folder: Path, facts: Observations, content: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f'{facts.day}-daily.md'
+    # 校验完再同目录原子替换，失败时保留上一次报告。
+    with NamedTemporaryFile('w', dir=folder, encoding='utf-8', delete=False) as temp:
+        temp.write(content)
+    Path(temp.name).replace(target)
+    return target

@@ -1,2 +1,7 @@
 # 讨论稿只保留在本地，不提交到远端
 discuss/
+.venv/
+__pycache__/
+.env
+logs/
+preview/
