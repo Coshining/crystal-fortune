@@ -83,7 +83,7 @@ class Settings(ConfigSection):
     schedule: ScheduleSettings | None = None
 
 
-def load_settings(preview: bool) -> tuple[AISettings, SecretStr | None]:
+def load_settings() -> tuple[AISettings, SecretStr | None]:
     try:
         content = Path('config.yaml').read_text(encoding='utf-8-sig')
         ai = Settings.model_validate(yaml.safe_load(content)).ai
@@ -92,11 +92,6 @@ def load_settings(preview: bool) -> tuple[AISettings, SecretStr | None]:
         raise ConfigurationError(f'请检查 config.yaml 的 {field or "根节点"}，模型参数须放在 ai 下。') from None
     except (OSError, UnicodeError, yaml.YAMLError):
         raise ConfigurationError('无法读取 config.yaml，请检查文件及 YAML 格式。') from None
-    if preview:
-        ai.base_url = 'https://preview.invalid/v1'
-        ai.model = 'offline'
-        ai.auth = 'none'
-        return ai, None
     if not ai.base_url or not ai.model:
         raise ConfigurationError('请在 config.yaml 中填写 ai.base_url 和 ai.model。')
     if ai.auth == 'none':

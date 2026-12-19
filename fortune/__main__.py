@@ -9,7 +9,6 @@ import httpx
 
 from .analyzer import analyze
 from .collectors import collect
-from .preview import preview_response
 from .report import save
 from .settings import ConfigurationError, load_settings
 
@@ -30,20 +29,15 @@ def main() -> int:
     logging.getLogger('httpx').setLevel(logging.WARNING)
     parser = argparse.ArgumentParser()
     parser.add_argument('--date', type=date.fromisoformat)
-    parser.add_argument('--preview', action='store_true')
     args = parser.parse_args()
     try:
         day = args.date or datetime.now(ZoneInfo('Asia/Shanghai')).date()
-        settings, key = load_settings(args.preview)
+        settings, key = load_settings()
         facts = collect(day)
         logging.info('日报 %s，缺失项：%s', day, '、'.join(facts.missing))
-        transport = httpx.MockTransport(preview_response) if args.preview else None
-        with httpx.Client(transport=transport) as client:
+        with httpx.Client() as client:
             result = analyze(facts, settings, key, client)
-        text = result.markdown(facts)
-        if args.preview:
-            text = '> 离线预览：仅节气为真实计算，示例文案未调用模型。\n\n' + text
-        output = save(Path('preview' if args.preview else 'reports'), facts, text)
+        output = save(Path('reports'), facts, result.markdown(facts))
         logging.info('生成 %s', output)
         print(output)
         return 0
