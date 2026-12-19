@@ -26,5 +26,5 @@ push:
 schedule:
   timezone: Asia/Shanghai
   daily: true
-  weekly: true
-  monthly: true
+  weekly: false
+  monthly: false

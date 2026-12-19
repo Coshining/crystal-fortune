@@ -17,6 +17,10 @@
 
 ## Fork 后手动归档
 
+公开仓库可将本机完整的 `config.yaml` 内容保存为 Actions Secret `REPORT_CONFIG_YAML`，避免公开专属服务地址。工作流在生成和推送时使用这份配置快照；未设置时读取仓库的 `config.yaml`。快照不包含密钥，本地配置变更后需重新同步此 Secret。
+
+默认仅日报自动运行。周报、月报默认关闭，可在部署配置的 `schedule` 中分别将 `weekly`、`monthly` 设为 `true` 开启。手动补跑仍可选择任一周期。
+
 1. Fork 仓库，在默认分支配置下文的模型和采集选项。托管运行器需要能访问服务，不能使用你电脑的回环地址。
 2. 在 Settings → Secrets and variables → Actions 添加 `AI_API_KEY`；使用和风天气时，在和风天气控制台创建项目和 API KEY，设置 `QWEATHER_API_KEY`。不要提交 `.env`。
 3. 在 Actions 启用工作流，选择「水晶佩戴报告」→ Run workflow，使用默认分支。日期留空取北京时间今天，补跑填写 `YYYY-MM-DD`。历史报告只应使用目标周期的可用资料。

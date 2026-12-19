@@ -42,6 +42,7 @@ jobs:
         env:
           REPORT_PERIOD: ${{ github.event_name == 'schedule' && 'auto' || inputs.period }}
           REPORT_DATE: ${{ inputs.date }}
+          REPORT_CONFIG_YAML: ${{ secrets.REPORT_CONFIG_YAML }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           QWEATHER_API_KEY: ${{ secrets.QWEATHER_API_KEY }}
         run: bash scripts/daily.sh
@@ -98,6 +99,7 @@ jobs:
       - name: 通知首次归档的周期
         env:
           REPORT_REVISION: ${{ steps.save.outputs.revision }}
+          REPORT_CONFIG_YAML: ${{ secrets.REPORT_CONFIG_YAML }}
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
         run: bash scripts/notify.sh
       - uses: actions/upload-artifact@v4

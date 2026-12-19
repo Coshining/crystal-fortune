@@ -90,8 +90,8 @@ class PushSettings(ConfigSection):
 class ScheduleSettings(ConfigSection):
     timezone: str
     daily: bool
-    weekly: bool
-    monthly: bool
+    weekly: bool = False
+    monthly: bool = False
 
 
 class Settings(ConfigSection):
@@ -104,7 +104,8 @@ class Settings(ConfigSection):
 
 def load_settings() -> Settings:
     try:
-        content = Path('config.yaml').read_text(encoding='utf-8-sig')
+        deployed = os.getenv('REPORT_CONFIG_YAML') if os.getenv('GITHUB_ACTIONS') == 'true' else None
+        content = deployed or Path('config.yaml').read_text(encoding='utf-8-sig')
         settings = Settings.model_validate(yaml.safe_load(content))
     except ValidationError as error:
         field = '.'.join(map(str, error.errors(include_input=False)[0]['loc']))
