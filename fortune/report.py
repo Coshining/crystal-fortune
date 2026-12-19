@@ -7,6 +7,8 @@ from typing import Annotated
 
 from .automation.periods import Period
 from .collectors import Observations
+from .sources.common import SHANGHAI, clean
+from .sources.evidence import public_link
 
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, pattern=r'^[^\r\n|<>]+$')]
 Tag = Annotated[str, StringConstraints(pattern=r'^#[^#\s<>]+$')]
@@ -15,6 +17,20 @@ NOTICE = '仅供文化与心理层面参考，不构成医疗、投资或决策�
 
 class ReportRuleError(ValueError):
     """仅使用固定的规则提示，不包含模型原文。"""
+
+
+def _references(facts: Observations) -> list[str]:
+    if not facts.hotspots:
+        return []
+    lines = ['', '### 热点来源与证据', '']
+    for item in facts.hotspots:
+        title = clean(item.title)
+        link = public_link(item.source, title, item.url)
+        label = f'[{title}]({link.url})' if link.url else title
+        stamp = item.time.astimezone(SHANGHAI).strftime('%Y-%m-%d %H:%M')
+        lines.append(f'- 【{item.ref}】{item.source} · {item.time_kind} {stamp} 北京时间 · '
+                     f'{link.kind} · {item.evidence}：{label}')
+    return lines
 
 
 class Recommendation(BaseModel):
@@ -49,10 +65,16 @@ class Report(BaseModel):
             raise ReportRuleError('品种重复或未收录，请使用不重复的知识库标准名称')
         if not all(name in self.body for name in names):
             raise ReportRuleError('文案未包含全部推荐品种，请在 body 中逐一写出推荐原名')
-        if re.search(r'包治|治病|治愈疾病|转运|改命|招财|防辐射|助眠|替代治疗|保证收益|一定会|https?://|[<>]', self.model_dump_json()):
+        if re.search(r'包治|治病|治愈疾病|转运|改命|招财|防辐射|助眠|替代治疗|保证收益|一定会|://|www\.|[<>]|\]\s*[(\[:]'
+                     r'|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|cn|uk|io|news|info|gov|edu)(?![a-z])',
+                     self.model_dump_json(), re.I):
             raise ReportRuleError('文案超出发布边界，请避开功效词（含否定引用）、绝对承诺、网址和尖括号')
 
     def markdown(self, facts: Observations, period: Period) -> str:
+        available = {item.ref for item in facts.hotspots}
+        cited = re.findall(r'【(H[^】]*)】', self.model_dump_json(), re.I)
+        if not set(cited) <= available:
+            raise ReportRuleError('热点引用编号无效，请仅引用本次输入中已有的 ref')
         lines = [f'# {period.title}', '',
                  f'节气：{facts.solar_term}（{facts.term_start} 起，sxtwl）',
                  '', '来源与观测：', '', *(f'- {line}' for line in facts.sources),
@@ -62,7 +84,7 @@ class Report(BaseModel):
         for rank, item in enumerate(self.recommendations, 1):
             lines.append(f'| {rank} | {item.name} | {item.scene} | {item.reason} |')
         lines.extend(['', '## 二、详细分析版', '', f'本期能量总览（文化语境）：{self.overview}',
-                      '', f'推导依据：{self.basis}'])
+                      '', f'推导依据：{self.basis}', *_references(facts)])
         for item in self.recommendations:
             lines.extend(['', f'### {item.name} · {item.scene}', '', f'{item.identity}。{item.symbolism}',
                           '', f'佩戴：{item.wear}', '', f'保养：{item.care}'])
