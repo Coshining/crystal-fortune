@@ -54,14 +54,28 @@ class AISettings(ConfigSection):
 
 class WeatherSettings(ConfigSection):
     city: str
-    location_id: str
+    location_id: str = ''
+    api_host: str = ''
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    forecast: bool = True
 
 
 class CollectorSettings(ConfigSection):
-    domestic: bool
-    international: bool
-    weather: bool
-    astronomy: bool
+    domestic: bool = True
+    international: bool = True
+    weather: bool = True
+    astronomy: bool = True
+    weibo: bool = True
+    toutiao: bool = True
+    google_news: bool = True
+    bbc: bool = True
+    guardian: bool = True
+    reddit: bool = True
+    region: str = Field(default='US', pattern='^[A-Z]{2}$')
+    language: str = Field(default='en', pattern='^[a-z]{2}(?:-[A-Z]{2})?$')
+    keywords: tuple[str, ...] = ()
+    per_source: int = Field(default=3, ge=1, le=10)
 
 
 class PushSettings(ConfigSection):
@@ -83,22 +97,23 @@ class Settings(ConfigSection):
     schedule: ScheduleSettings | None = None
 
 
-def load_settings() -> tuple[AISettings, SecretStr | None]:
+def load_settings() -> Settings:
     try:
         content = Path('config.yaml').read_text(encoding='utf-8-sig')
-        ai = Settings.model_validate(yaml.safe_load(content)).ai
+        settings = Settings.model_validate(yaml.safe_load(content))
     except ValidationError as error:
         field = '.'.join(map(str, error.errors(include_input=False)[0]['loc']))
         raise ConfigurationError(f'请检查 config.yaml 的 {field or "根节点"}，模型参数须放在 ai 下。') from None
     except (OSError, UnicodeError, yaml.YAMLError):
         raise ConfigurationError('无法读取 config.yaml，请检查文件及 YAML 格式。') from None
-    if not ai.base_url or not ai.model:
+    if not settings.ai.base_url or not settings.ai.model:
         raise ConfigurationError('请在 config.yaml 中填写 ai.base_url 和 ai.model。')
-    if ai.auth == 'none':
-        return ai, None
+    return settings
 
+
+def read_secret(name: str) -> SecretStr | None:
     # 仅读取指定密钥，不将 .env 中的其他变量写入进程环境。
-    key = os.getenv('AI_API_KEY', '').strip()
+    key = os.getenv(name, '').strip()
     if not key:
-        key = (dotenv_values('.env', encoding='utf-8-sig', interpolate=False).get('AI_API_KEY') or '').strip()
-    return ai, SecretStr(key) if key else None
+        key = (dotenv_values('.env', encoding='utf-8-sig', interpolate=False).get(name) or '').strip()
+    return SecretStr(key) if key else None
