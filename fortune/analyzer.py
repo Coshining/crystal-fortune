@@ -8,7 +8,8 @@ import httpx
 from pydantic import BaseModel, Field, SecretStr
 
 from .collectors import Observations
-from .report import Daily
+from .automation.periods import Period
+from .report import Daily, Extended, Report
 from .settings import AISettings
 
 
@@ -32,12 +33,15 @@ class Completion(BaseModel):
     choices: list[Choice] = Field(min_length=1)
 
 
-def analyze(facts: Observations, settings: AISettings, key: SecretStr | None, client: httpx.Client) -> Daily:
+def analyze(facts: Observations, settings: AISettings, key: SecretStr | None,
+            client: httpx.Client, period: Period) -> Report:
     endpoint = settings.endpoint()
     headers = settings.headers(key)
     knowledge = Path('docs/水晶运势-每日分析提示词-整合版.md').read_text(encoding='utf-8')
     template = Path('prompt.txt').read_text(encoding='utf-8-sig')
-    schema = json.dumps(Daily.model_json_schema(), ensure_ascii=False)
+    output = Daily if period.kind == 'daily' else Extended
+    schema = json.dumps(output.model_json_schema(), ensure_ascii=False)
+    template = template.replace('{{周期}}', period.title)
     prompt = template.replace('{{整合版}}', knowledge).replace('{{输出结构}}', schema)
     # 采集内容只进入用户数据消息，不插入系统指令。
     request = Request(model=settings.model, temperature=settings.temperature, max_tokens=settings.max_tokens,
@@ -52,7 +56,7 @@ def analyze(facts: Observations, settings: AISettings, key: SecretStr | None, cl
             content = result.choices[0].message.content.strip()
             if content.startswith('```') and content.endswith('```'):
                 content = content[3:-3].removeprefix('json').strip()
-            report = Daily.model_validate_json(content)
+            report = output.model_validate_json(content)
             report.check(knowledge)
             return report
         except httpx.HTTPStatusError as error:

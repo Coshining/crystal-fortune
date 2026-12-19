@@ -5,6 +5,7 @@ from tempfile import NamedTemporaryFile
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing import Annotated
 
+from .automation.periods import Period
 from .collectors import Observations
 
 Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, pattern=r'^[^\r\n|<>]+$')]
@@ -23,9 +24,9 @@ class Recommendation(BaseModel):
     care: Line
 
 
-class Daily(BaseModel):
+class Report(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    recommendations: list[Recommendation] = Field(min_length=1, max_length=3)
+    recommendations: list[Recommendation]
     overview: Line
     basis: Line
     caution: Line
@@ -47,8 +48,8 @@ class Daily(BaseModel):
         if re.search(r'包治|治病|治愈疾病|转运|改命|招财|防辐射|助眠|替代治疗|保证收益|一定会|https?://|[<>]', self.model_dump_json()):
             raise ValueError('文案超出发布边界')
 
-    def markdown(self, facts: Observations) -> str:
-        lines = [f'# {facts.day} 水晶佩戴日报', '',
+    def markdown(self, facts: Observations, period: Period) -> str:
+        lines = [f'# {period.title}', '',
                  f'节气：{facts.solar_term}（{facts.term_start} 起，sxtwl）',
                  '', '来源与观测：', '', *(f'- {line}' for line in facts.sources),
                  '', '缺失项：' + ('、'.join(facts.missing) or '无'), '',
@@ -66,9 +67,17 @@ class Daily(BaseModel):
         return '\n'.join(lines)
 
 
-def save(folder: Path, facts: Observations, content: str) -> Path:
+class Daily(Report):
+    recommendations: list[Recommendation] = Field(min_length=1, max_length=3)
+
+
+class Extended(Report):
+    recommendations: list[Recommendation] = Field(min_length=3, max_length=5)
+
+
+def save(folder: Path, period: Period, content: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f'{facts.day}-daily.md'
+    target = folder / f'{period.start}-{period.kind}.md'
     # 校验完再同目录原子替换，失败时保留上一次报告。
     with NamedTemporaryFile('w', dir=folder, encoding='utf-8', delete=False) as temp:
         temp.write(content)

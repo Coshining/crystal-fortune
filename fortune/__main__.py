@@ -8,9 +8,22 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .analyzer import analyze
+from .automation.periods import Period, plan
 from .collectors import collect
 from .report import save
-from .settings import ConfigurationError, load_settings, read_secret
+from .settings import ConfigurationError, Settings, load_settings, read_secret
+
+
+def generate(period: Period, settings: Settings, folder: Path) -> None:
+    key = None if settings.ai.auth == 'none' else read_secret('AI_API_KEY')
+    with httpx.Client() as client:
+        facts = collect(period.start, period.end, settings, client)
+        logging.info('%s，缺失 %d 项', period.title, len(facts.missing))
+    with httpx.Client() as client:
+        result = analyze(facts, settings.ai, key, client, period)
+    output = save(folder, period, result.markdown(facts, period))
+    logging.info('生成 %s', output)
+    print(output)
 
 
 def main() -> int:
@@ -26,23 +39,27 @@ def main() -> int:
                                                            encoding='utf-8')])
     logging.getLogger('httpx').setLevel(logging.WARNING)
     parser = argparse.ArgumentParser()
-    parser.add_argument('--period', choices=['daily'], default='daily')
+    parser.add_argument('--period', choices=['daily', 'weekly', 'monthly', 'auto'], default='daily')
     parser.add_argument('--output', type=Path, choices=[Path('reports'), Path('outbox')], default=Path('reports'))
     parser.add_argument('--date', type=date.fromisoformat)
     args = parser.parse_args()
     try:
         day = args.date or datetime.now(ZoneInfo('Asia/Shanghai')).date()
         settings = load_settings()
-        key = None if settings.ai.auth == 'none' else read_secret('AI_API_KEY')
-        with httpx.Client() as client:
-            facts = collect(day, day, settings, client)
-            logging.info('日报 %s，缺失 %d 项', day, len(facts.missing))
-        with httpx.Client() as client:
-            result = analyze(facts, settings.ai, key, client)
-        output = save(args.output, facts, result.markdown(facts))
-        logging.info('生成 %s', output)
-        print(output)
-        return 0
+        periods = plan(day, args.period, settings.schedule)
+        if not periods:
+            logging.info('%s 无启用且到期的报告', day)
+        failed = False
+        for period in periods:
+            try:
+                generate(period, settings, args.output)
+            except ConfigurationError:
+                raise
+            except Exception as error:
+                logging.error('%s 生成失败：%s', period.title, type(error).__name__)
+                print(f'{period.label}生成失败，请查看 logs/daily.log。')
+                failed = True
+        return int(failed)
     except ConfigurationError as error:
         logging.error('配置错误：%s', error)
         print(error)
