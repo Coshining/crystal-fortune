@@ -23,7 +23,10 @@ class Article(BaseModel):
 def _google(config: CollectorSettings) -> str:
     language = config.language
     region = config.region
-    params = [('hl', language), ('gl', region), ('ceid', f'{region}:{language}')]
+    # Google News 会把裸语言重定向到本地化版本，例如 en → en-US。
+    locale = language if '-' in language else f'{language}-{region}'
+    edition = language.split('-', 1)[0]
+    params = [('hl', locale), ('gl', region), ('ceid', f'{region}:{edition}')]
     keywords = [word for word in config.keywords if word]
     if keywords:
         params.append(('q', ' OR '.join(keywords)))
@@ -55,7 +58,7 @@ def international(batch: Batch, config: CollectorSettings) -> None:
         ('Google News', config.google_news, _google(config)),
         ('BBC', config.bbc, 'https://feeds.bbci.co.uk/news/world/rss.xml'),
         ('The Guardian', config.guardian, 'https://www.theguardian.com/world/rss'),
-        ('Reddit 世界新闻热门', config.reddit, 'https://www.reddit.com/r/worldnews/hot/.rss'),
+        ('Reddit 世界新闻热门', config.reddit, 'https://www.reddit.com/r/worldnews/.rss'),
     )
     for source, enabled, url in feeds:
         if enabled:
