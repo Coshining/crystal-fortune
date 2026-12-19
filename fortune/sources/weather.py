@@ -8,6 +8,23 @@ from pydantic import AwareDatetime, BaseModel, Field, SecretStr
 from ..settings import WeatherSettings, read_secret
 from .common import SHANGHAI, Batch, Unavailable, clean
 
+HOST_SUFFIX = '.qweatherapi.com'
+
+
+def _validate_api_host(value: str) -> None:
+    if not value:
+        raise Unavailable('未填写 weather.api_host，请从和风天气控制台「设置」复制 API Host')
+    if not value.isascii():
+        raise Unavailable('weather.api_host 仅接受英文域名，请检查全角符号')
+    host = value.lower()
+    if re.fullmatch(r'[a-z0-9]{10}\.[a-z]{2}', host):
+        raise Unavailable('weather.api_host 可能只填了前缀，请从控制台「设置」复制含 .qweatherapi.com 的完整 API Host')
+    if not host.endswith(HOST_SUFFIX) or len(host) > 253:
+        raise Unavailable('请复制以 .qweatherapi.com 结尾的完整 API Host，不含协议、路径或端口')
+    labels = host.removesuffix(HOST_SUFFIX).split('.')
+    if not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels):
+        raise Unavailable('weather.api_host 格式错误，请核对控制台中的完整 API Host')
+
 
 class Current(BaseModel):
     obsTime: AwareDatetime
@@ -91,8 +108,9 @@ def _forecast(batch: Batch, config: WeatherSettings, key: SecretStr) -> list[str
 
 
 def weather(batch: Batch, config: WeatherSettings | None) -> None:
-    if not config or not re.fullmatch(r'(?:[a-zA-Z0-9-]+\.)+qweatherapi\.com', config.api_host):
-        raise Unavailable('需配置和风天气专属 API Host')
+    if not config:
+        raise Unavailable('未配置 weather，请填写专属 API Host 和位置')
+    _validate_api_host(config.api_host)
     key = read_secret('QWEATHER_API_KEY')
     if not key:
         raise Unavailable('未配置和风天气密钥')
