@@ -19,7 +19,7 @@
 
 ## 北京时间调度
 
-默认分支每天 UTC 23:30（北京时间次日 07:30）触发，以实际运行的上海日期计算，可能延迟。Fork 后需启用定时工作流。`schedule.timezone` 固定为 `Asia/Shanghai`，`schedule.daily` 控制日报。省略整个 `schedule` 只自动生成日报。手动指定周期不受开关限制。工作流串行执行，若短时间提交多次，GitHub 可能替换尚在排队的运行。
+默认分支每天北京时间 17:00（同日 UTC 09:00，`0 9 * * *`）触发，以实际运行的上海日期计算，可能延迟。Fork 后需启用定时工作流。`schedule.timezone` 固定为 `Asia/Shanghai`，`schedule.daily` 控制日报。省略整个 `schedule` 只自动生成日报。手动指定周期不受开关限制。工作流串行执行，若短时间提交多次，GitHub 可能替换尚在排队的运行。
 
 `schedule.weekly` 启用后每周一增加周报。选择 `weekly`，传入周内任一天，归档为 `reports/周一日期-weekly.md`，覆盖周一至周日。
 
