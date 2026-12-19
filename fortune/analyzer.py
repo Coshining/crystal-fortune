@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from .collectors import Observations
 from .automation.periods import Period
-from .report import Daily, Extended, Report
+from .report import Daily, Extended, Report, ReportRuleError
 from .settings import AISettings
 
 
@@ -47,8 +47,9 @@ def analyze(facts: Observations, settings: AISettings, key: SecretStr | None,
     request = Request(model=settings.model, temperature=settings.temperature, max_tokens=settings.max_tokens,
                       messages=[Message(role='system', content=prompt),
                                 Message(role='user', content=facts.model_dump_json())])
-    payload = request.model_dump_json(exclude_none=True).encode()
     for attempt in range(1, settings.attempts + 1):
+        logging.info('正在分析，第 %d 次尝试', attempt)
+        payload = request.model_dump_json(exclude_none=True).encode()
         try:
             response = client.post(endpoint, headers=headers, content=payload, timeout=settings.timeout_seconds)
             response.raise_for_status()
@@ -64,9 +65,13 @@ def analyze(facts: Observations, settings: AISettings, key: SecretStr | None,
             logging.warning('模型服务状态码 %d', status)
             if status < 500 and status not in (408, 429):
                 raise
+        except ReportRuleError as error:
+            logging.warning('分析第 %d 次未通过：%s', attempt, error)
+            request.messages[0].content = f'{prompt}\n上次输出未通过校验：{error}。请重新生成完整 JSON。'
         except (ValueError, httpx.TransportError) as error:
             # 错误消息可能包含原始内容，日志仅记录类型。
             logging.warning('分析第 %d 次未通过：%s', attempt, type(error).__name__)
         if attempt < settings.attempts:
+            logging.info('即将自动重试')
             time.sleep(2 ** (attempt - 1))
     raise RuntimeError('模型分析未通过')

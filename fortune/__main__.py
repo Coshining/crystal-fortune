@@ -1,5 +1,6 @@
 import argparse
 import logging
+import sys
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -16,13 +17,14 @@ from .settings import ConfigurationError, Settings, load_settings, read_secret
 
 def generate(period: Period, settings: Settings, folder: Path) -> None:
     key = None if settings.ai.auth == 'none' else read_secret('AI_API_KEY')
+    logging.info('开始采集：%s', period.title)
     with httpx.Client() as client:
         facts = collect(period.start, period.end, settings, client)
         logging.info('%s，缺失 %d 项', period.title, len(facts.missing))
     with httpx.Client() as client:
         result = analyze(facts, settings.ai, key, client, period)
     output = save(folder, period, result.markdown(facts, period))
-    logging.info('生成 %s', output)
+    logging.info('%s 生成完成，已保存到 %s', period.title, output.resolve())
     print(output)
 
 
@@ -37,6 +39,8 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s',
                         handlers=[TimedRotatingFileHandler(active, when='midnight', backupCount=29,
                                                            encoding='utf-8')])
+    if sys.platform == 'win32':
+        logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
     logging.getLogger('httpx').setLevel(logging.WARNING)
     parser = argparse.ArgumentParser()
     parser.add_argument('--period', choices=['daily', 'weekly', 'monthly', 'auto'], default='daily')

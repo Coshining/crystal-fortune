@@ -13,6 +13,10 @@ Tag = Annotated[str, StringConstraints(pattern=r'^#[^#\s<>]+$')]
 NOTICE = '仅供文化与心理层面参考，不构成医疗、投资或决策建议。'
 
 
+class ReportRuleError(ValueError):
+    """仅使用固定的规则提示，不包含模型原文。"""
+
+
 class Recommendation(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: Line
@@ -42,11 +46,11 @@ class Report(BaseModel):
                    for part in cell.split('（')[0].split('/') if part.strip() != '水晶'}
         names = {item.name for item in self.recommendations}
         if not names <= allowed or len(names) != len(self.recommendations):
-            raise ValueError('品种重复或未收录')
+            raise ReportRuleError('品种重复或未收录，请使用不重复的知识库标准名称')
         if not all(name in self.body for name in names):
-            raise ValueError('文案未包含推荐品种')
+            raise ReportRuleError('文案未包含全部推荐品种，请在 body 中逐一写出推荐原名')
         if re.search(r'包治|治病|治愈疾病|转运|改命|招财|防辐射|助眠|替代治疗|保证收益|一定会|https?://|[<>]', self.model_dump_json()):
-            raise ValueError('文案超出发布边界')
+            raise ReportRuleError('文案超出发布边界，请避开功效词（含否定引用）、绝对承诺、网址和尖括号')
 
     def markdown(self, facts: Observations, period: Period) -> str:
         lines = [f'# {period.title}', '',
