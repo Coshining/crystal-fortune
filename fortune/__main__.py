@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .analyzer import analyze
+from .automation.ai_logs import clean_expired
 from .automation.periods import Period, plan
 from .collectors import collect
 from .report import save
@@ -16,24 +17,26 @@ from .settings import ConfigurationError, Settings, load_settings, read_secret
 
 
 def generate(period: Period, settings: Settings, folder: Path) -> None:
+    started = time.monotonic()
     key = None if settings.ai.auth == 'none' else read_secret('AI_API_KEY')
     logging.info('开始采集：%s', period.title)
     with httpx.Client() as client:
         facts = collect(period.start, period.end, settings, client)
-        logging.info('%s，缺失 %d 项', period.title, len(facts.missing))
+        logging.info('采集完成：观测 %d 条，热点 %d 条，缺失 %d 项，耗时 %.2f 秒',
+                     len(facts.sources), len(facts.hotspots), len(facts.missing),
+                     time.monotonic() - started)
     with httpx.Client() as client:
         result = analyze(facts, settings.ai, key, client, period)
     output = save(folder, period, result.markdown(facts, period))
-    logging.info('%s 生成完成，已保存到 %s', period.title, output.resolve())
+    logging.info('%s 生成完成，推荐 %d 条，总耗时 %.2f 秒，已保存到 %s',
+                 period.title, len(result.recommendations), time.monotonic() - started, output)
     print(output)
 
 
 def main() -> int:
     logs = Path('logs')
     logs.mkdir(exist_ok=True)
-    for old in logs.glob('daily*.log*'):
-        if old.stat().st_mtime < time.time() - 30 * 86400:
-            old.unlink()
+    clean_expired(logs)
     active = logs / 'daily.log'
     from logging.handlers import TimedRotatingFileHandler
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s',
@@ -64,9 +67,9 @@ def main() -> int:
                 print(f'{period.label}生成失败，请查看 logs/daily.log。')
                 failed = True
         return int(failed)
-    except ConfigurationError as error:
-        logging.error('配置错误：%s', error)
-        print(error)
+    except ConfigurationError:
+        logging.error('配置错误，请检查配置字段、模型地址和鉴权设置')
+        print('请检查配置字段、模型地址和鉴权设置。')
         return 2
     except Exception as error:
         logging.error('生成失败：%s', type(error).__name__)

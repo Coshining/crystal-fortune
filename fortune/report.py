@@ -54,7 +54,7 @@ class Report(BaseModel):
     body: str = Field(min_length=150, max_length=300)
     tags: list[Tag] = Field(min_length=5, max_length=8)
 
-    def check(self, knowledge: str) -> None:
+    def check(self, knowledge: str, facts: Observations) -> None:
         # 从同一份知识库提取标准名，避免单独维护一份容易过期的名单。
         library = knowledge.split('### 1. 水晶属性库', 1)[1].split('### 2.', 1)[0]
         rows = re.findall(r'^\| ([^|]+?) \||^- ([^：]+)：', library, re.MULTILINE)
@@ -70,11 +70,14 @@ class Report(BaseModel):
                      self.model_dump_json(), re.I):
             raise ReportRuleError('文案超出发布边界，请避开功效词（含否定引用）、绝对承诺、网址和尖括号')
 
-    def markdown(self, facts: Observations, period: Period) -> str:
         available = {item.ref for item in facts.hotspots}
-        cited = re.findall(r'【(H[^】]*)】', self.model_dump_json(), re.I)
-        if not set(cited) <= available:
-            raise ReportRuleError('热点引用编号无效，请仅引用本次输入中已有的 ref')
+        citation = re.compile(r'【(H[^【】]*)】', re.I)
+        if not set(citation.findall(self.model_dump_json())) <= available:
+            raise ReportRuleError('热点引用编号无效，请删除虚构编号，仅用本次 hotspots 的 ref，按【编号】逐个引用')
+        if available and not citation.search(self.basis):
+            raise ReportRuleError('basis 缺少热点引用，请在对应依据句末用【编号】标注本次 hotspots 中的真实 ref')
+
+    def markdown(self, facts: Observations, period: Period) -> str:
         lines = [f'# {period.title}', '',
                  f'节气：{facts.solar_term}（{facts.term_start} 起，sxtwl）',
                  '', '来源与观测：', '', *(f'- {line}' for line in facts.sources),

@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 
 from .collectors import Observations
+from .automation.ai_logs import AIArchive, ModelInput, ModelOutput
 from .automation.periods import Period
 from .report import Daily, Extended, Report, ReportRuleError
 from .settings import AISettings
@@ -47,31 +48,66 @@ def analyze(facts: Observations, settings: AISettings, key: SecretStr | None,
     request = Request(model=settings.model, temperature=settings.temperature, max_tokens=settings.max_tokens,
                       messages=[Message(role='system', content=prompt),
                                 Message(role='user', content=facts.model_dump_json())])
+    archive = AIArchive(period, key)
+    logging.info('AI 归档目录：%s', archive.folder)
     for attempt in range(1, settings.attempts + 1):
-        logging.info('正在分析，第 %d 次尝试', attempt)
+        logging.info('正在分析，第 %d/%d 次尝试', attempt, settings.attempts)
         payload = request.model_dump_json(exclude_none=True).encode()
+        # 仅从本次实际消息取值，重试时系统提示可能已变化。
+        archive.write(attempt, ModelInput(
+            model=archive.redact(request.model), system=archive.redact(request.messages[0].content),
+            user=archive.redact_user(request.messages[1].content, facts), temperature=request.temperature,
+            max_tokens=request.max_tokens,
+        ))
+        started = time.monotonic()
+        status = None
+        answer = None
+        reason: str | None = '分析意外中断'
+        outcome: Literal['success', 'rejected', 'error'] = 'error'
         try:
             response = client.post(endpoint, headers=headers, content=payload, timeout=settings.timeout_seconds)
+            status = response.status_code
             response.raise_for_status()
             result = Completion.model_validate_json(response.content)
-            content = result.choices[0].message.content.strip()
+            answer = result.choices[0].message.content
+            content = answer.strip()
             if content.startswith('```') and content.endswith('```'):
                 content = content[3:-3].removeprefix('json').strip()
             report = output.model_validate_json(content)
-            report.check(knowledge)
+            report.check(knowledge, facts)
+            outcome, reason = 'success', None
             return report
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
-            logging.warning('模型服务状态码 %d', status)
+            reason = f'模型服务 HTTP {status}'
             if status < 500 and status not in (408, 429):
                 raise
         except ReportRuleError as error:
-            logging.warning('分析第 %d 次未通过：%s', attempt, error)
+            outcome, reason = 'rejected', str(error)
             request.messages[0].content = f'{prompt}\n上次输出未通过校验：{error}。请重新生成完整 JSON。'
-        except (ValueError, httpx.TransportError) as error:
-            # 错误消息可能包含原始内容，日志仅记录类型。
-            logging.warning('分析第 %d 次未通过：%s', attempt, type(error).__name__)
+        except ValidationError as error:
+            # 错误位置可能含模型自定义字段，限用框架的错误代码。
+            code = error.errors(include_input=False, include_context=False)[0]['type']
+            outcome = 'rejected'
+            reason = ('服务响应结构错误' if answer is None else '回答格式错误') + f'（{code}）'
+        except httpx.TimeoutException:
+            reason = '模型请求超时'
+        except httpx.TransportError:
+            reason = '模型网络传输失败'
+        except ValueError:
+            reason = '模型返回值无效'
+        finally:
+            elapsed = round((time.monotonic() - started) * 1000)
+            archive.write(attempt, ModelOutput(
+                status=outcome, http_status=status, elapsed_ms=elapsed, reason=reason,
+                content=archive.redact(answer) if answer is not None else None,
+            ))
+            if reason:
+                logging.warning('分析第 %d 次未通过：%s，耗时 %d 毫秒', attempt, reason, elapsed)
+            else:
+                logging.info('分析校验通过，耗时 %d 毫秒', elapsed)
         if attempt < settings.attempts:
-            logging.info('即将自动重试')
-            time.sleep(2 ** (attempt - 1))
+            delay = 2 ** (attempt - 1)
+            logging.info('%d 秒后自动重试', delay)
+            time.sleep(delay)
     raise RuntimeError('模型分析未通过')
