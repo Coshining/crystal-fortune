@@ -1,0 +1,80 @@
+name: 水晶佩戴报告
+
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: 报告周期
+        type: choice
+        options: [daily]
+        default: daily
+      date:
+        description: 北京日期 YYYY-MM-DD，留空使用今天
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crystal-reports
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
+        with:
+          path: ~/.skyfield
+          key: skyfield-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+      - name: 采集、分析与校验
+        env:
+          REPORT_PERIOD: ${{ inputs.period }}
+          REPORT_DATE: ${{ inputs.date }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          QWEATHER_API_KEY: ${{ secrets.QWEATHER_API_KEY }}
+        run: bash scripts/daily.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.run_attempt }}
+          path: outbox/*.md
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: generate-logs-${{ github.run_attempt }}
+          path: logs/
+          retention-days: 30
+
+  archive:
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: reports-${{ github.run_attempt }}
+          path: outbox
+      - name: 提交本次报告
+        env:
+          ARCHIVE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash scripts/archive.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-logs-${{ github.run_attempt }}
+          path: logs/
+          retention-days: 30

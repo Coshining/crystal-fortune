@@ -50,6 +50,7 @@ class Daily(BaseModel):
     def markdown(self, facts: Observations) -> str:
         lines = [f'# {facts.day} 水晶佩戴日报', '',
                  f'节气：{facts.solar_term}（{facts.term_start} 起，sxtwl）',
+                 '', '来源与观测：', '', *(f'- {line}' for line in facts.sources),
                  '', '缺失项：' + ('、'.join(facts.missing) or '无'), '',
                  '## 一、简洁清单版', '', '| 优先级 | 水晶 | 适用场景 | 一句话理由 |',
                  '|---|---|---|---|']

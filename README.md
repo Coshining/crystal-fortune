@@ -1,6 +1,15 @@
 # 每日水晶运势
 
-当前可在本机生成日报。完整范围和部署目标见[自动化规格](docs/水晶运势-自动化规格.md)。
+本地生成或通过 GitHub Actions 归档佩戴建议。完整范围见[自动化规格](docs/水晶运势-自动化规格.md)。
+
+## Fork 后手动归档
+
+1. Fork 仓库，在默认分支配置下文的模型和采集选项。托管运行器需要能访问服务，不能使用你电脑的回环地址。
+2. 在 Settings → Secrets and variables → Actions 添加 `AI_API_KEY`；使用和风天气时，在和风天气控制台创建项目和 API KEY，设置 `QWEATHER_API_KEY`。不要提交 `.env`。
+3. 在 Actions 启用工作流，选择「水晶佩戴报告」→ Run workflow，使用默认分支。日期留空取北京时间今天，补跑填写 `YYYY-MM-DD`。历史报告只应使用目标周期的可用资料。
+4. 查看 `reports/起始日期-daily.md`。相同键更新原文件，无内容变化不提交。只有归档任务申请 `contents: write`，仓库策略和分支规则须允许 Actions 写入。提交冲突时重新运行完整工作流，不会强推。
+
+生成与归档的文件日志作为制品保留 30 天。公开仓库的报告和来源也会公开，私有仓库需登录并具备读取权限。
 
 ## 本地试跑
 
@@ -37,7 +46,6 @@ AI_API_KEY=替换为该服务的密钥
 - 地址保留服务商要求的版本路径，程序自动追加 `/chat/completions`。也可直接填写以该路径结尾的完整地址。远程服务使用 HTTPS，本机回环地址可用 HTTP。
 - 默认 `bearer` 发送 `Authorization: Bearer …`。`api-key` 或 `x-api-key` 直接使用相应的请求头；`none` 不发送任何密钥。更换服务商时请一起更换密钥。
 - 迁移旧配置：将原顶层模型参数或环境变量 `AI_BASE_URL`、`AI_MODEL`、`AI_AUTH` 的值移入 `config.yaml` 的 `ai` 节点，并将 `OPENAI_API_KEY` 改名为 `AI_API_KEY`。旧变量不再生效，程序不会自动选择服务商。
-- `weather`、`collectors`、`push`、`schedule` 为后续功能预留，目前只校验格式。天气和推送密钥暂时可留空。
 - 超时、尝试次数和可选的 `temperature`、`max_tokens` 在 `config.yaml` 设置。未配置的可选参数不发送。模型需能容纳整合提示词，并在非流式 `choices[0].message.content` 中返回符合约定的 JSON。只提供其他原生协议的服务需开启兼容模式。
 
-`prompt.txt` 载入整合版提示词和输出结构。真实节气由 `fortune/collectors.py` 计算，`fortune/analyzer.py` 请求模型，`fortune/report.py` 校验并排版。当前热点、天气与星象均标注缺失。报告在 `reports/`，运行日志在 `logs/`。内容校验只覆盖常见违规表达，公开分享前请复核。
+`prompt.txt` 载入整合版提示词和输出结构。`fortune/collectors.py` 提供观测和缺失项，`fortune/analyzer.py` 请求模型，`fortune/report.py` 校验并排版。报告在 `reports/`，运行日志在 `logs/`。内容校验只覆盖常见违规表达，公开分享前请复核。

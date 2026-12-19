@@ -2,4 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p logs
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+  set -- --period "${REPORT_PERIOD:-daily}" --output outbox
+  if [[ -n ${REPORT_DATE:-} ]]; then set -- "$@" --date "$REPORT_DATE"; fi
+fi
 exec uv run --no-project --python 3.11 --with-requirements requirements.txt -m fortune "$@"
