@@ -1,13 +1,18 @@
 import logging
 import re
 import unicodedata
+from time import monotonic
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import unescape
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import httpx
+
+if TYPE_CHECKING:
+    from .hotspots import Hotspot
 
 SHANGHAI = ZoneInfo('Asia/Shanghai')
 LOGGER = logging.getLogger(__name__)
@@ -35,21 +40,34 @@ class Batch:
     lines: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)
     seen: set[str] = field(default_factory=set)
+    hotspots: list['Hotspot'] = field(default_factory=list)
+    page_attempts: int = 0
 
-    def get(self, url: str, *, key: str | None = None) -> bytes:
+    def get(self, url: str, *, key: str | None = None, timeout: float = 8, article: bool = False) -> bytes:
         headers = httpx.Headers([('User-Agent', 'Mozilla/5.0 (compatible; CrystalFortune/1.0)')])
         if key:
             headers['X-QW-Api-Key'] = key
-        # 限制解压后大小；禁止将天气凭据转发到重定向目标。
-        with self.client.stream('GET', url, headers=headers, timeout=8, follow_redirects=False,
-                                auth=None) as response:
+        # 独立构造请求，避免继承客户端的 Cookie、凭据、查询参数及默认鉴权。
+        headers['Accept-Encoding'] = 'identity'
+        request = httpx.Request('GET', url, headers=headers)
+        request.extensions['timeout'] = httpx.Timeout(timeout).as_dict()
+        started = monotonic()
+        response = self.client.send(request, stream=True, follow_redirects=False, auth=None)
+        try:
             response.raise_for_status()
+            if article and response.headers.get('content-type', '').split(';')[0].lower().strip() not in (
+                    'text/html', 'application/xhtml+xml'):
+                raise Unavailable('非新闻网页')
             content = bytearray()
-            for block in response.iter_bytes():
+            for block in response.iter_bytes(chunk_size=32_768):
+                if article and monotonic() - started > timeout:
+                    raise Unavailable('详情读取超时')
                 if len(content) + len(block) > 2_000_000:
                     raise Unavailable('响应过大')
                 content.extend(block)
             return bytes(content)
+        finally:
+            response.close()
 
     def omit(self, source: str, reason: str) -> None:
         self.missing.append(f'{source}（{reason}）')

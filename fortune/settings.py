@@ -78,6 +78,9 @@ class CollectorSettings(ConfigSection):
     language: str = Field(default='en', pattern='^[a-z]{2}(?:-[A-Z]{2})?$')
     keywords: tuple[str, ...] = ()
     per_source: int = Field(default=3, ge=1, le=10)
+    detail_pages: int = Field(default=3, ge=0, le=6)
+    detail_timeout: float = Field(default=4, ge=1, le=8)
+    detail_chars: int = Field(default=480, ge=80, le=800)
 
 
 class PushSettings(ConfigSection):

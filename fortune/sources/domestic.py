@@ -1,16 +1,15 @@
-from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import datetime
 from functools import partial
 
 from pydantic import BaseModel, Field
 
 from ..settings import CollectorSettings
-from .common import Batch, Unavailable, clean
+from .common import Batch, Unavailable
+from .hotspots import Headline, collect_source, headlines
 
 
 class WeiboItem(BaseModel):
     word: str = ''
+    description: str | None = None
     is_ad: bool = False
 
 
@@ -24,6 +23,8 @@ class WeiboResponse(BaseModel):
 
 class ToutiaoItem(BaseModel):
     title: str = Field(default='', alias='Title')
+    url: str | None = Field(default=None, alias='Url')
+    summary: str | None = Field(default=None, alias='Abstract')
 
 
 class ToutiaoResponse(BaseModel):
@@ -33,6 +34,7 @@ class ToutiaoResponse(BaseModel):
 class BaiduItem(BaseModel):
     word: str = ''
     query: str = ''
+    desc: str | None = None
 
 
 class BaiduCard(BaseModel):
@@ -49,6 +51,8 @@ class BaiduResponse(BaseModel):
 
 class ZhihuQuestion(BaseModel):
     title: str = ''
+    id: int | str | None = None
+    excerpt: str | None = None
 
 
 class ZhihuItem(BaseModel):
@@ -59,60 +63,29 @@ class ZhihuResponse(BaseModel):
     data: list[ZhihuItem]
 
 
-@dataclass(frozen=True)
-class Headline:
-    title: str
-    published: datetime | None = None
-    updated: bool = False
-
-
-def headlines(batch: Batch, source: str, items: Iterable[Headline], limit: int) -> list[str]:
-    rows: list[str] = []
-    matched = False
-    for item in items:
-        title = clean(item.title)
-        identity = ''.join(char for char in title.casefold() if char.isalnum())
-        if not identity:
-            continue
-        matched = True
-        if identity in batch.seen:
-            continue
-        batch.seen.add(identity)
-        stamp = f'采集 {batch.now:%Y-%m-%d %H:%M}'
-        if item.published:
-            action = '更新' if item.updated else '发布'
-            stamp = f'{action} {item.published:%Y-%m-%d %H:%M}'
-        rows.append(f'{source}（{stamp} 北京时间）外部标题：「{title}」')
-        if len(rows) >= limit:
-            break
-    if not matched:
-        raise Unavailable('无符合条件的标题')
-    return rows
-
-
-def _board(batch: Batch, source: str, limit: int) -> list[str]:
+def _board(batch: Batch, source: str, config: CollectorSettings) -> None:
     if source == '微博热搜':
         raw = batch.get('https://weibo.com/ajax/side/hotSearch')
         weibo = WeiboResponse.model_validate_json(raw)
-        items = [Headline(entry.word) for entry in weibo.data.realtime if not entry.is_ad]
+        items = [Headline(entry.word, summary=entry.description or '')
+                 for entry in weibo.data.realtime if not entry.is_ad]
     elif source == '头条热榜':
         raw = batch.get('https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc')
         toutiao = ToutiaoResponse.model_validate_json(raw)
-        items = [Headline(entry.title) for entry in toutiao.data]
+        items = [Headline(entry.title, entry.url or '', entry.summary or '') for entry in toutiao.data]
     elif source == '百度热搜':
         raw = batch.get('https://top.baidu.com/api/board?platform=pc&tab=realtime')
         baidu = BaiduResponse.model_validate_json(raw)
-        items = [Headline(entry.word or entry.query) for card in baidu.data.cards for entry in card.content]
+        items = [Headline(entry.word or entry.query, summary=entry.desc or '')
+                 for card in baidu.data.cards for entry in card.content]
     elif source == '知乎热榜':
         raw = batch.get('https://api.zhihu.com/topstory/hot-list?limit=50')
         zhihu = ZhihuResponse.model_validate_json(raw)
-        items = [Headline(entry.target.title) for entry in zhihu.data if entry.target]
+        items = [Headline(entry.target.title, f'https://www.zhihu.com/question/{entry.target.id}',
+                          entry.target.excerpt or '') for entry in zhihu.data if entry.target]
     else:
         raise Unavailable('未知榜单')
-    rows = headlines(batch, source, items, limit)
-    if not rows:
-        raise Unavailable('去重后无新增标题')
-    return rows
+    headlines(batch, source, items, config)
 
 
 def domestic(batch: Batch, config: CollectorSettings) -> None:
@@ -120,9 +93,7 @@ def domestic(batch: Batch, config: CollectorSettings) -> None:
     backups = (('百度热搜', config.baidu), ('知乎热榜', config.zhihu))
 
     def contributes(source: str) -> bool:
-        before = len(batch.lines)
-        batch.run(source, partial(_board, batch, source, config.per_source))
-        return len(batch.lines) > before
+        return collect_source(batch, source, partial(_board, batch, source, config))
 
     # 只补已启用主源的缺口，每个榜单至少贡献一条新标题才算可用。
     needed = 0

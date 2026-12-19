@@ -9,6 +9,7 @@ from .settings import CollectorSettings, Settings
 from .sources.astronomy import astronomy
 from .sources.common import Batch
 from .sources.domestic import domestic
+from .sources.hotspots import Hotspot
 from .sources.international import international
 from .sources.weather import weather
 
@@ -22,6 +23,7 @@ class Observations(BaseModel):
     term_start: date
     missing: tuple[str, ...] = ()
     sources: list[str] = Field(default_factory=list)
+    hotspots: list[Hotspot] = Field(default_factory=list)
 
 
 def _terms(batch: Batch) -> tuple[str, date]:
@@ -66,4 +68,4 @@ def collect(day: date, end: date, settings: Settings, client: httpx.Client) -> O
     else:
         batch.omit('星象', '已关闭')
     return Observations(day=day, end=end, solar_term=term, term_start=start,
-                        missing=tuple(batch.missing), sources=batch.lines)
+                        missing=tuple(batch.missing), sources=batch.lines, hotspots=batch.hotspots)

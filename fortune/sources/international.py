@@ -10,12 +10,14 @@ from pydantic import BaseModel, ConfigDict
 
 from ..settings import CollectorSettings
 from .common import SHANGHAI, Batch
-from .domestic import Headline, headlines
+from .hotspots import Headline, collect_source, headlines
 
 
 class Article(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
     title: str = ''
+    link: str = ''
+    summary: str = ''
     published_parsed: struct_time | None = None
     updated_parsed: struct_time | None = None
 
@@ -34,7 +36,7 @@ def _google(config: CollectorSettings) -> str:
     return f'https://news.google.com/rss{path}?{urlencode(params)}'
 
 
-def _feed(batch: Batch, config: CollectorSettings, source: str, url: str) -> list[str]:
+def _feed(batch: Batch, config: CollectorSettings, source: str, url: str) -> None:
     # 仅传入已下载的内容，时间由 feedparser 统一为 UTC，再转为北京时间。
     entries = feedparser.parse(BytesIO(batch.get(url))).entries
     keywords = [word.casefold() for word in config.keywords if word]
@@ -49,8 +51,9 @@ def _feed(batch: Batch, config: CollectorSettings, source: str, url: str) -> lis
             continue
         if keywords and not any(word in article.title.casefold() for word in keywords):
             continue
-        items.append(Headline(article.title, published, updated=article.published_parsed is None))
-    return headlines(batch, source, items, config.per_source)
+        items.append(Headline(article.title, article.link, article.summary, published,
+                              updated=article.published_parsed is None))
+    headlines(batch, source, items, config)
 
 
 def international(batch: Batch, config: CollectorSettings) -> None:
@@ -62,6 +65,6 @@ def international(batch: Batch, config: CollectorSettings) -> None:
     )
     for source, enabled, url in feeds:
         if enabled:
-            batch.run(source, partial(_feed, batch, config, source, url))
+            collect_source(batch, source, partial(_feed, batch, config, source, url))
         else:
             batch.omit(source, '已关闭')
