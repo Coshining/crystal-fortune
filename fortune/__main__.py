@@ -11,6 +11,7 @@ import httpx
 from .analyzer import analyze
 from .automation.ai_logs import clean_expired
 from .automation.periods import Period, plan
+from .automation.schedule import scheduled_periods
 from .collectors import collect
 from .report import save
 from .settings import ConfigurationError, Settings, load_settings, read_secret
@@ -51,11 +52,14 @@ def main() -> int:
     parser.add_argument('--date', type=date.fromisoformat)
     args = parser.parse_args()
     try:
-        day = args.date or datetime.now(ZoneInfo('Asia/Shanghai')).date()
         settings = load_settings()
-        periods = plan(day, args.period, settings.schedule)
+        if args.period == 'auto' and args.output == Path('outbox') and not args.date:
+            periods = scheduled_periods(settings.schedule, Path('reports'))
+        else:
+            day = args.date or datetime.now(ZoneInfo('Asia/Shanghai')).date()
+            periods = plan(day, args.period, settings.schedule)
         if not periods:
-            logging.info('%s 无启用且到期的报告', day)
+            logging.info('没有需要生成的报告')
         failed = False
         for period in periods:
             try:
