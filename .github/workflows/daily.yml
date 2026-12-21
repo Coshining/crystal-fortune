@@ -2,7 +2,8 @@ name: 水晶佩戴报告
 
 on:
   schedule:
-    - cron: '0 9 * * *'
+    - cron: '50 8 * * *'
+    - cron: '0 10 * * *'
   workflow_dispatch:
     inputs:
       period:
@@ -42,6 +43,8 @@ jobs:
         env:
           REPORT_PERIOD: ${{ github.event_name == 'schedule' && 'auto' || inputs.period }}
           REPORT_DATE: ${{ inputs.date }}
+          SETTLE_SCHEDULE: ${{ github.event_name == 'schedule' }}
+          SCHEDULE_DEADLINE: ${{ github.event.schedule == '50 8 * * *' && '17:00' || '' }}
           REPORT_CONFIG_YAML: ${{ secrets.REPORT_CONFIG_YAML }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           QWEATHER_API_KEY: ${{ secrets.QWEATHER_API_KEY }}
