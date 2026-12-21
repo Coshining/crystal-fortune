@@ -14,6 +14,10 @@ class Period:
     end: date
 
     @property
+    def filename(self) -> str:
+        return f'{self.start}-{self.kind}.md'
+
+    @property
     def title(self) -> str:
         span = str(self.start) if self.start == self.end else f'{self.start} 至 {self.end}'
         return f'{span} 水晶佩戴{self.label}'

@@ -40,6 +40,10 @@ AI 输入输出不随普通日志上传。仅私有仓库可在 Settings → Sec
 
 默认分支每天北京时间 17:00（同日 UTC 09:00，`0 9 * * *`）触发，以实际运行的上海日期计算，可能延迟。Fork 后需启用定时工作流。`schedule.timezone` 固定为 `Asia/Shanghai`，`schedule.daily` 控制日报。省略整个 `schedule` 只自动生成日报。手动指定周期不受开关限制。工作流串行执行，若短时间提交多次，GitHub 可能替换尚在排队的运行。
 
+为降低整点派发延迟的影响，另安排 16:50（UTC 08:50）预热，等到 17:00 才采集；18:00（UTC 10:00）计划最后一次补跑。三次定时运行只生成启用、到期且尚未归档的报告。GitHub 若延迟派发，实际运行可能晚于 18:00；跨到次日预热前的迟到任务会跳过，不会提前生成次日报告。已归档但推送失败的报告不会自动重发。
+
+调度回归测试：Windows 运行 `./scripts/test.ps1`（需要 Git for Windows），Linux 运行 `bash scripts/test.sh`。日志见 `logs/tests.log`，测试在临时目录生成报告，不调用真实模型或推送渠道。
+
 `schedule.weekly` 启用后每周一增加周报。选择 `weekly`，传入周内任一天，归档为 `reports/周一日期-weekly.md`，覆盖周一至周日。
 
 `schedule.monthly` 启用后每月 1 日增加月报。选择 `monthly`，传入月内任一天，归档为 `reports/月初日期-monthly.md`，覆盖整月。配置 `schedule` 时同时填写时区和三个布尔开关。周一恰逢月首会分别生成、归档和通知，失败周期可单独补跑。每份报告单独调用模型。

@@ -106,7 +106,7 @@ class Extended(Report):
 
 def save(folder: Path, period: Period, content: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f'{period.start}-{period.kind}.md'
+    target = folder / period.filename
     # 校验完再同目录原子替换，失败时保留上一次报告。
     with NamedTemporaryFile('w', dir=folder, encoding='utf-8', delete=False) as temp:
         temp.write(content)
