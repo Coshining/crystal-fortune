@@ -2,6 +2,7 @@ name: 水晶佩戴报告
 
 on:
   schedule:
+    # 与 schedule.py 中的 10 分钟预热窗口同步。
     - cron: '50 8 * * *'
     - cron: '0 9 * * *'
     - cron: '0 10 * * *'
@@ -10,15 +11,18 @@ on:
       period:
         description: 报告周期
         type: choice
-        options: [daily, weekly, monthly]
+        options: [daily, weekly, monthly, auto]
         default: daily
       date:
-        description: 北京日期 YYYY-MM-DD，留空使用今天
+        description: 北京日期 YYYY-MM-DD，留空使用今天；auto 忽略日期并按调度去重
         type: string
         required: false
 
 permissions:
   contents: read
+
+env:
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
 concurrency:
   group: crystal-reports
@@ -35,9 +39,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # 串行等待期间前一次运行可能已完成归档。
-          ref: ${{ github.event_name == 'schedule' && github.event.repository.default_branch || github.sha }}
+          # 同时拉取独立的 reports 分支，只从默认分支执行代码。
+          fetch-depth: 0
           persist-credentials: false
+      - name: 读取最新报告归档
+        run: bash scripts/archive.sh load
       - uses: astral-sh/setup-uv@v6
       - uses: actions/cache@v4
         with:
@@ -46,7 +52,7 @@ jobs:
       - name: 采集、分析与校验
         env:
           REPORT_PERIOD: ${{ github.event_name == 'schedule' && 'auto' || inputs.period }}
-          REPORT_DATE: ${{ inputs.date }}
+          REPORT_DATE: ${{ inputs.period != 'auto' && inputs.date || '' }}
           REPORT_CONFIG_YAML: ${{ secrets.REPORT_CONFIG_YAML }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}
           QWEATHER_API_KEY: ${{ secrets.QWEATHER_API_KEY }}
@@ -97,9 +103,7 @@ jobs:
           path: outbox
       - name: 提交本次报告
         id: save
-        env:
-          ARCHIVE_BRANCH: ${{ github.event.repository.default_branch }}
-        run: bash scripts/archive.sh
+        run: bash scripts/archive.sh save
       - uses: astral-sh/setup-uv@v6
       - name: 通知首次归档的周期
         env:
