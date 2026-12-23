@@ -12,7 +12,8 @@ from unittest.mock import patch
 import httpx
 
 from fortune.__main__ import main
-from fortune.analyzer import Choice, Completion, Message
+from fortune.analyzer import Choice, Completion, Message, Request
+from fortune.automation.ai_logs import ModelOutput
 from fortune.report import Daily, Recommendation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,15 +29,19 @@ schedule: {timezone: Asia/Shanghai, daily: true}
 '''
 
 
-def model_response() -> httpx.Response:
+def model_response(wear: str = '手链') -> httpx.Response:
     item = Recommendation(name='白水晶', scene='通勤', reason='搭配简单', identity='石英晶体',
-                          symbolism='常被联想为清晰', wear='手链', care='避免磕碰')
+                          symbolism='常被联想为清晰', wear=wear, care='避免磕碰')
     report = Daily(recommendations=[item], overview='日常搭配', basis='节气', caution='注意保养',
                    title='通勤搭配', body='白水晶适合日常通勤穿搭。' * 15,
                    tags=['#搭配', '#水晶', '#通勤', '#饰品', '#手链'])
     message = Message(role='assistant', content=report.model_dump_json())
     response = Completion(choices=[Choice(message=message)])
     return httpx.Response(200, content=response.model_dump_json(), request=httpx.Request('POST', 'http://localhost'))
+
+
+def service_error(status: int) -> httpx.Response:
+    return httpx.Response(status, request=httpx.Request('POST', 'http://localhost'))
 
 
 class GenerationTests(TestCase):
@@ -91,3 +96,43 @@ class GenerationTests(TestCase):
             report = Path('outbox/2026-12-22-daily.md').read_text(encoding='utf-8')
             for source in ('国内热点', '国际热点', '天气'):
                 self.assertIn(f'{source}（非起始日运行，不使用实时快照）', report)
+
+    def test_gateways_do_not_consume_corrections(self) -> None:
+        config = CONFIG.replace('attempts: 1', 'attempts: 3')
+        replies = [service_error(504), service_error(504), model_response('私有标记，佩戴可助眠'), model_response()]
+        with patch.dict(os.environ, GITHUB_ACTIONS='true', REPORT_CONFIG_YAML=config), \
+             patch.object(httpx.Client, 'post', side_effect=replies) as model, patch('time.sleep'):
+            self.assertEqual(self.invoke('--period', 'daily', '--date', '2026-12-23'), 0)
+        self.assertEqual(model.call_count, 4)
+        log = Path('logs/daily.log').read_text(encoding='utf-8')
+        request = Request.model_validate_json(model.call_args.kwargs['content'])
+        for text in (log, request.messages[0].content):
+            self.assertIn('recommendations[0].wear：功效词「助眠」', text)
+            self.assertNotIn('私有标记', text)
+        records = [ModelOutput.model_validate_json(p.read_bytes()) for p in sorted(Path('logs/ai').rglob('output.json'))]
+        self.assertEqual([r.status for r in records], ['error', 'error', 'rejected', 'success'])
+        self.assertEqual([r.http_status for r in records], [504, 504, 200, 200])
+        self.assertTrue(Path('outbox/2026-12-23-daily.md').is_file())
+
+    def test_retry_limits_preserve_existing_report(self) -> None:
+        config = CONFIG.replace('attempts: 1', 'attempts: 3\n  validation_attempts: 2')
+        report = Path('outbox/2026-12-23-daily.md')
+        report.parent.mkdir()
+        report.write_text('旧报告', encoding='utf-8')
+        invalid = model_response('佩戴保证收益')
+        timeout = httpx.ReadTimeout('私有服务地址')
+        for case, replies in [
+            ('鉴权失败不重试', [service_error(401)]),
+            ('连续超时', [timeout, timeout, timeout]),
+            ('连续拒绝', [invalid, invalid]),
+            ('网络预算不重置', [timeout, timeout, invalid, service_error(504)]),
+            ('修正预算不重置', [invalid, service_error(429), invalid]),
+        ]:
+            with self.subTest(case=case), patch.dict(os.environ, GITHUB_ACTIONS='true', REPORT_CONFIG_YAML=config), \
+                 patch.object(httpx.Client, 'post', side_effect=[*replies, model_response()]) as model, \
+                 patch('time.sleep') as sleep:
+                self.assertEqual(self.invoke('--date', '2026-12-23'), 1)
+                self.assertEqual(model.call_count, len(replies))
+                self.assertEqual(sleep.call_count, len(replies) - 1)
+                self.assertEqual(report.read_text(encoding='utf-8'), '旧报告')
+        self.assertNotIn('私有服务地址', Path('logs/daily.log').read_text(encoding='utf-8'))

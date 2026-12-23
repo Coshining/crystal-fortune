@@ -22,6 +22,7 @@ class AISettings(ConfigSection):
     auth: Literal['bearer', 'api-key', 'x-api-key', 'none'] = 'bearer'
     timeout_seconds: float = Field(gt=0, le=300)
     attempts: int = Field(ge=1, le=5)
+    validation_attempts: int | None = Field(default=None, ge=1, le=5)
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, gt=0)
 
