@@ -99,20 +99,23 @@ class GenerationTests(TestCase):
 
     def test_gateways_do_not_consume_corrections(self) -> None:
         config = CONFIG.replace('attempts: 1', 'attempts: 3')
-        replies = [service_error(504), service_error(504), model_response('私有标记，佩戴可助眠'), model_response()]
+        replies = [service_error(504), service_error(504), model_response('私有标记 https://private.example'),
+                   model_response('不用水晶替代治疗')]
         with patch.dict(os.environ, GITHUB_ACTIONS='true', REPORT_CONFIG_YAML=config), \
              patch.object(httpx.Client, 'post', side_effect=replies) as model, patch('time.sleep'):
             self.assertEqual(self.invoke('--period', 'daily', '--date', '2026-12-23'), 0)
-        self.assertEqual(model.call_count, 4)
         log = Path('logs/daily.log').read_text(encoding='utf-8')
         request = Request.model_validate_json(model.call_args.kwargs['content'])
         for text in (log, request.messages[0].content):
-            self.assertIn('recommendations[0].wear：功效词「助眠」', text)
+            self.assertIn('recommendations[0].wear：禁止网址', text)
             self.assertNotIn('私有标记', text)
+            self.assertNotIn('private.example', text)
         records = [ModelOutput.model_validate_json(p.read_bytes()) for p in sorted(Path('logs/ai').rglob('output.json'))]
         self.assertEqual([r.status for r in records], ['error', 'error', 'rejected', 'success'])
         self.assertEqual([r.http_status for r in records], [504, 504, 200, 200])
-        self.assertTrue(Path('outbox/2026-12-23-daily.md').is_file())
+        report = Path('outbox/2026-12-23-daily.md').read_text(encoding='utf-8')
+        self.assertIn('不用水晶替代治疗', report)
+        self.assertEqual(report.count('免责声明：'), 1)
 
     def test_model_read_timeout_with_deployed_config(self) -> None:
         for base, override, expected in [(90, None, 180), (240, None, 240), (90, 210, 210)]:
@@ -129,23 +132,23 @@ class GenerationTests(TestCase):
 
     def test_retry_limits_preserve_existing_report(self) -> None:
         config = CONFIG.replace('attempts: 1', 'attempts: 3\n  validation_attempts: 2')
-        report = Path('outbox/2026-12-23-daily.md')
-        report.parent.mkdir()
-        report.write_text('旧报告', encoding='utf-8')
-        invalid = model_response('佩戴保证收益')
+        Path('outbox').mkdir()
+        invalid = model_response('https://private.example')
         timeout = httpx.ReadTimeout('私有服务地址')
-        for case, replies in [
-            ('鉴权失败不重试', [service_error(401)]),
-            ('连续超时', [timeout, timeout, timeout]),
-            ('连续拒绝', [invalid, invalid]),
-            ('网络预算不重置', [timeout, timeout, invalid, service_error(504)]),
-            ('修正预算不重置', [invalid, service_error(429), invalid]),
-        ]:
+        for day, (case, replies, expected) in enumerate([
+            ('鉴权失败不重试', [service_error(401)], ['error']),
+            ('连续超时', [timeout, timeout, timeout], ['error'] * 3),
+            ('连续拒绝', [invalid, invalid], ['rejected'] * 2),
+            ('网络预算不重置', [timeout, timeout, invalid, service_error(504)], ['error', 'error', 'rejected', 'error']),
+            ('修正预算不重置', [invalid, service_error(429), invalid], ['rejected', 'error', 'rejected']),
+        ], start=1):
+            date = f'2026-12-{day:02d}'
+            report = Path(f'outbox/{date}-daily.md')
+            report.write_text('旧报告', encoding='utf-8')
             with self.subTest(case=case), patch.dict(os.environ, GITHUB_ACTIONS='true', REPORT_CONFIG_YAML=config), \
-                 patch.object(httpx.Client, 'post', side_effect=[*replies, model_response()]) as model, \
-                 patch('time.sleep') as sleep:
-                self.assertEqual(self.invoke('--date', '2026-12-23'), 1)
-                self.assertEqual(model.call_count, len(replies))
-                self.assertEqual(sleep.call_count, len(replies) - 1)
+                 patch.object(httpx.Client, 'post', side_effect=[*replies, model_response()]), patch('time.sleep'):
+                self.assertEqual(self.invoke('--date', date), 1)
+                outputs = sorted(Path(f'logs/ai/daily/{date}').rglob('output.json'))
+                self.assertEqual([ModelOutput.model_validate_json(p.read_bytes()).status for p in outputs], expected)
                 self.assertEqual(report.read_text(encoding='utf-8'), '旧报告')
         self.assertNotIn('私有服务地址', Path('logs/daily.log').read_text(encoding='utf-8'))

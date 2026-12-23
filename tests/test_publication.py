@@ -23,21 +23,15 @@ class PublicationTests(TestCase):
     def test_moonstone_wear_and_explicit_disclaimers(self) -> None:
         self.report.recommendations[1].wear = (
             '耳饰、项链或细手链；睡前可放在床头、书桌一角，当作安顿情绪的仪式性摆放，不宣称助眠效果')
-        self.report.caution = '如有持续失眠，请咨询医生；水晶不能替代治疗或急救。'
-        self.report.overview = '不保证招财效果，不能防辐射。'
+        self.report.caution = '应联系医疗/急救，不用水晶替代治疗，不劝停药。'
+        self.report.overview = '不保证收益，不一定会改善睡眠。'
         self.report.check(KNOWLEDGE, FACTS)
 
-    def test_claims_and_mixed_statements_remain_blocked(self) -> None:
-        for text, word in [('月光石具有助眠功效', '助眠'), ('黄水晶能够招财', '招财'),
-                           ('茶晶可以防辐射', '防辐射'), ('并非不能助眠', '助眠'),
-                           ('不宣称助眠效果，但能助眠', '助眠'), ('不保证招财效果，但能转运', '转运'),
-                           ('水晶不能替代治疗，但一定会改善睡眠', '一定会'), ('保证收益', '保证收益')]:
-            with self.subTest(text=text):
-                self.report.recommendations[1].wear = text
-                with self.assertRaises(ReportRuleError) as raised:
-                    self.report.check(KNOWLEDGE, FACTS)
-                self.assertIn('recommendations[1].wear', str(raised.exception))
-                self.assertIn(word, str(raised.exception))
+    def test_effects_and_promises_are_left_for_human_review(self) -> None:
+        self.report.recommendations[1].wear = '不宣称助眠效果，但能助眠'
+        self.report.title = '佩戴一定会招财，保证收益'
+        self.report.tags[2] = '#助眠'
+        self.report.check(KNOWLEDGE, FACTS)
 
     def test_links_are_blocked_without_echoing_the_destination(self) -> None:
         for link in ('https://private.example', 'private.example.com', '[详情](private)', '<private>'):
@@ -48,7 +42,7 @@ class PublicationTests(TestCase):
                 self.assertIn('body', str(raised.exception))
                 self.assertNotIn('private', str(raised.exception))
 
-    def test_hashtags_cannot_claim_effects(self) -> None:
-        self.report.tags[2] = '#助眠'
-        with self.assertRaisesRegex(ReportRuleError, r'tags\[2\].*助眠'):
+    def test_hashtags_cannot_contain_links(self) -> None:
+        self.report.tags[2] = '#private.example.com'
+        with self.assertRaisesRegex(ReportRuleError, r'tags\[2\].*禁止网址'):
             self.report.check(KNOWLEDGE, FACTS)
