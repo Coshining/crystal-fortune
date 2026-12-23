@@ -65,7 +65,20 @@ else
   revision=$(git -c user.name='github-actions[bot]' \
     -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit-tree "$tree" "${parents[@]}" -m '归档水晶佩戴建议')
-  git push -q origin "$revision:$ref" 2>/dev/null
+  # 远端文本可能包含凭据和私有地址，日志仅记录固定分类。
+  if diagnostic=$(LC_ALL=C git push -q origin "$revision:$ref" 2>&1); then
+    echo 'reports 分支已更新'
+  else
+    status=$?
+    case $diagnostic in
+      *GH013*|*GH006*|*'protected branch'*) reason='分支保护或仓库规则拒绝' ;;
+      *'non-fast-forward'*|*'fetch first'*|*'cannot lock ref'*) reason='远端已更新，提交冲突' ;;
+      *403*|*'Permission denied'*|*'Authentication failed'*) reason='认证失败或写入权限不足' ;;
+      *) reason='未识别的推送错误' ;;
+    esac
+    echo "reports 推送失败：$reason（退出码 $status）"
+    exit "$status"
+  fi
 fi
 echo '报告已归档'
 echo "revision=$revision" >> "$GITHUB_OUTPUT"

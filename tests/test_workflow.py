@@ -31,14 +31,14 @@ class Concurrency(BaseModel):
     cancel_in_progress: bool = Field(alias='cancel-in-progress')
 
 
+class WorkflowEnv(BaseModel):
+    REPORT_PERIOD: str
+
+
 class Workflow(BaseModel):
     on: Events
     concurrency: Concurrency
-    env: 'WorkflowEnv'
-
-
-class WorkflowEnv(BaseModel):
-    REPORT_PERIOD: str
+    env: WorkflowEnv
 
 
 class WorkflowTests(TestCase):
@@ -103,10 +103,10 @@ class ArchiveTests(TestCase):
     def git(self, *args: str) -> str:
         return subprocess.check_output(['git', *args], cwd=self.root, env=self.env, text=True, timeout=30).strip()
 
-    def run_script(self, *args: str) -> None:
+    def run_script(self, *args: str, expected: int = 0) -> None:
         result = subprocess.run([bash_path(), 'scripts/archive.sh', *args], cwd=self.root,
                                 env=self.env, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, expected, result.stderr)
 
     def checkout(self, attempt: str, *, shallow: bool = True) -> None:
         self.root = self.remote.parent / attempt
@@ -165,3 +165,15 @@ class ArchiveTests(TestCase):
         self.assertEqual(self.archived('show', 'reports:reports/2026-12-20-daily.md'), 'old')
         self.assertEqual(self.archived('show', 'reports:reports/2026-12-23-daily.md'), 'retry')
         self.assertEqual([p.name for p in (self.root / 'pending').iterdir()], ['2026-12-23-daily.md'])
+
+    def test_push_rejection_logs_only_the_reason(self) -> None:
+        hook = self.remote / 'hooks/pre-receive'
+        hook.write_bytes(b'#!/bin/sh\necho "GH013: protected branch private-marker" >&2\nexit 1\n')
+        hook.chmod(0o755)
+        self.checkout('rejected')
+        (self.root / 'outbox/2026-12-23-daily.md').write_text('new')
+        self.run_script('save', expected=1)
+        log = (self.root / 'logs/archive.log').read_text(encoding='utf-8')
+        self.assertIn('分支保护', log)
+        self.assertNotIn('private-marker', log)
+        self.assertFalse((self.root / 'output').exists())
