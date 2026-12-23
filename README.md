@@ -80,6 +80,7 @@ ai:
   model: qwen-plus
   auth: bearer
   timeout_seconds: 90
+  read_timeout_seconds: 180
   attempts: 3
   validation_attempts: 3
 ```
@@ -97,6 +98,8 @@ AI_API_KEY=替换为该服务的密钥
 - 迁移旧配置：将原顶层模型参数或环境变量 `AI_BASE_URL`、`AI_MODEL`、`AI_AUTH` 的值移入 `config.yaml` 的 `ai` 节点，并将 `OPENAI_API_KEY` 改名为 `AI_API_KEY`。旧变量不再生效，程序不会自动选择服务商。
 - `attempts` 限制每份报告的服务失败次数（超时、网络错误、HTTP 408、429、5xx 或服务响应结构异常）；鉴权失败等不可重试的 HTTP 错误立即停止。`validation_attempts` 限制回答格式或文案被拒次数，省略时沿用 `attempts`。两项均为 1–5，独立累计，任一达到上限即停止。
 - 每份报告最多请求 `attempts + validation_attempts - 1` 次。两项均为 3 时，连续 3 次 504 就会停止；若前两次 504、第三次文案被拒，仍可修正，最多共 5 次请求。修正会重新请求完整 JSON，可能增加耗时和费用。使用配置快照时，只有需要单独调整校验上限才需同步 `REPORT_CONFIG_YAML`。
-- 超时和可选的 `temperature`、`max_tokens` 在 `config.yaml` 设置。未配置的可选参数不发送。模型需能容纳整合提示词，并在非流式 `choices[0].message.content` 中返回符合约定的 JSON。只提供其他原生协议的服务需开启兼容模式。
+- `timeout_seconds` 控制连接、写入和等待连接池的超时。`read_timeout_seconds` 单独控制等待 AI 首次返回数据或后续数据的时间，不是整次请求的总时限。两项均大于 0 且不超过 300 秒。旧配置快照省略读取超时时，取 180 秒和 `timeout_seconds` 中较大的值，无需重新同步 Secret。实际读取超时见 `logs/daily.log`。
+- GitHub Actions 生成任务上限为 60 分钟，包含预热、采集和各周期的重试。客户端等待时间延长不会改变上游网关的超时策略；若服务先返回 HTTP 504，按服务失败处理。
+- 可选的 `temperature`、`max_tokens` 在 `config.yaml` 设置。未配置的可选参数不发送。模型需能容纳整合提示词，并在非流式 `choices[0].message.content` 中返回符合约定的 JSON。只提供其他原生协议的服务需开启兼容模式。
 
 `prompt.txt` 载入整合版提示词和输出结构。`fortune/collectors.py` 提供观测和缺失项，`fortune/analyzer.py` 请求模型，`fortune/report.py` 校验并排版。报告在 `reports/`，运行日志在 `logs/`。内容校验只覆盖常见违规表达，公开分享前请复核。
