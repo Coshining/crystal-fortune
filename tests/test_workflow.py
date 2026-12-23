@@ -1,12 +1,19 @@
 import os
 import shutil
 import subprocess
+from contextlib import chdir
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
+import httpx
 import yaml
 from pydantic import BaseModel, Field
+
+from fortune.automation.notify import Payload, Receipt, notify
+from fortune.automation.schedule import scheduled_periods
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,6 +27,10 @@ def bash_path() -> str:
 
 class Trigger(BaseModel):
     cron: str
+
+    def instant(self) -> datetime:
+        minute, hour, *_ = self.cron.split()
+        return datetime(2026, 12, 23, int(hour), int(minute), tzinfo=timezone.utc)
 
 
 class Events(BaseModel):
@@ -42,6 +53,21 @@ class Workflow(BaseModel):
 
 
 class WorkflowTests(TestCase):
+    def test_cron_matches_exact_preheat_boundary(self) -> None:
+        content = (ROOT / '.github/workflows/daily.yml').read_text(encoding='utf-8')
+        workflow = Workflow.model_validate(yaml.load(content, Loader=yaml.BaseLoader))
+        preheat, primary, _ = sorted(trigger.instant() for trigger in workflow.on.schedule)
+        with TemporaryDirectory() as folder:
+            archive = Path(folder)
+            earlier = scheduled_periods(None, archive, now=lambda: preheat - timedelta(seconds=1),
+                                        wait=lambda _: self.fail('预热之前只能补昨天'))
+            self.assertEqual([p.filename for p in earlier], ['2026-12-22-daily.md'])
+            clock = iter([preheat, primary])
+            waits: list[float] = []
+            due = scheduled_periods(None, archive, now=clock.__next__, wait=waits.append)
+            self.assertEqual(waits, [(primary - preheat).total_seconds()])
+            self.assertEqual([p.filename for p in due], ['2026-12-23-daily.md'])
+
     def test_serialized_preheat_primary_and_fallback(self) -> None:
         content = (ROOT / '.github/workflows/daily.yml').read_text(encoding='utf-8')
         workflow = Workflow.model_validate(yaml.load(content, Loader=yaml.BaseLoader))
@@ -177,3 +203,28 @@ class ArchiveTests(TestCase):
         self.assertIn('分支保护', log)
         self.assertNotIn('private-marker', log)
         self.assertFalse((self.root / 'output').exists())
+
+    def test_dispatch_auto_notifies_once_with_first_archive_link(self) -> None:
+        name = '2026-12-23-daily.md'
+        report = ('# 日报\n## 一、简洁清单版\n|优先级|水晶|场景|理由|\n|---|---|---|---|\n'
+                  '|1|白水晶|通勤|简洁|\n## 二、详细分析版\n')
+        config = ('ai: {base_url: http://localhost, model: fixture, timeout_seconds: 1, attempts: 1}\n'
+                  'push: {serverchan: true}')
+        self.env['GITHUB_EVENT_NAME'] = 'workflow_dispatch'
+        response = httpx.Response(200, content=Receipt(code=0).model_dump_json(),
+                                  request=httpx.Request('POST', 'https://example.org'))
+        with patch.object(httpx.Client, 'post', return_value=response) as post:
+            for attempt in ('first', 'repeat'):
+                self.checkout(attempt)
+                (self.root / 'outbox' / name).write_text(report + attempt, encoding='utf-8')
+                self.run_script('save')
+                revision = (self.root / 'output').read_text().strip().removeprefix('revision=')
+                with chdir(self.root), patch.dict(os.environ, GITHUB_ACTIONS='true', REPORT_CONFIG_YAML=config,
+                                                  SERVERCHAN_SENDKEY='SCTfixture', REPORT_REVISION=revision,
+                                                  GITHUB_SERVER_URL='https://example.org', GITHUB_REPOSITORY='a/b'):
+                    self.assertEqual(notify(), 0)
+                self.assertEqual(post.call_count, 1)
+            self.assertEqual(self.archived('rev-list', '--count', 'reports'), '1')
+            payload = Payload.model_validate(post.call_args.kwargs['data'])
+            sha = self.archived('rev-parse', 'reports')
+            self.assertIn(f'https://example.org/a/b/blob/{sha}/reports/{name}', payload.desp)
