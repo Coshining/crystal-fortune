@@ -21,9 +21,16 @@ class AISettings(ConfigSection):
     model: str
     auth: Literal['bearer', 'api-key', 'x-api-key', 'none'] = 'bearer'
     timeout_seconds: float = Field(gt=0, le=300)
+    read_timeout_seconds: float | None = Field(default=None, gt=0, le=300)
     attempts: int = Field(ge=1, le=5)
+    validation_attempts: int | None = Field(default=None, ge=1, le=5)
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, gt=0)
+
+    def request_timeout(self) -> httpx.Timeout:
+        # 旧配置快照只有通用超时；延长读取等待，但不缩短已配置的更长超时。
+        read = self.read_timeout_seconds or max(180.0, self.timeout_seconds)
+        return httpx.Timeout(self.timeout_seconds, read=read)
 
     def endpoint(self) -> httpx.URL:
         try:

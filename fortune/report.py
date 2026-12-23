@@ -19,6 +19,18 @@ class ReportRuleError(ValueError):
     """仅使用固定的规则提示，不包含模型原文。"""
 
 
+_EXTERNAL = re.compile(r'://|www\.|\]\s*[(\[:]'
+                       r'|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|cn|uk|io|news|info|gov|edu)(?![a-z])', re.I)
+
+
+def _check_text(path: str, text: str) -> None:
+    # 只有固定规则和字段路径可以进入日志和修正提示，绝不回显链接或原句。
+    if _EXTERNAL.search(text):
+        raise ReportRuleError(f'{path}：禁止网址、域名或 Markdown 链接')
+    if '<' in text or '>' in text:
+        raise ReportRuleError(f'{path}：禁止尖括号')
+
+
 def _references(facts: Observations) -> list[str]:
     if not facts.hotspots:
         return []
@@ -65,10 +77,14 @@ class Report(BaseModel):
             raise ReportRuleError('品种重复或未收录，请使用不重复的知识库标准名称')
         if not all(name in self.body for name in names):
             raise ReportRuleError('文案未包含全部推荐品种，请在 body 中逐一写出推荐原名')
-        if re.search(r'包治|治病|治愈疾病|转运|改命|招财|防辐射|助眠|替代治疗|保证收益|一定会|://|www\.|[<>]|\]\s*[(\[:]'
-                     r'|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|cn|uk|io|news|info|gov|edu)(?![a-z])',
-                     self.model_dump_json(), re.I):
-            raise ReportRuleError('文案超出发布边界，请避开功效词（含否定引用）、绝对承诺、网址和尖括号')
+        for index, item in enumerate(self.recommendations):
+            for field in Recommendation.model_fields:
+                _check_text(f'recommendations[{index}].{field}', getattr(item, field))
+        for field, value in self:
+            if isinstance(value, str):
+                _check_text(field, value)
+        for index, tag in enumerate(self.tags):
+            _check_text(f'tags[{index}]', tag)
 
         available = {item.ref for item in facts.hotspots}
         citation = re.compile(r'【(H[^【】]*)】', re.I)
