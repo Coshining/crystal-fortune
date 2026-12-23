@@ -41,11 +41,26 @@ class ScheduleTests(TestCase):
         save(self.archive, due[2], '已归档')
         self.assertEqual(run('2024-01-01T15:10:22Z'), [])
 
-    def test_date_boundaries_and_expired_events(self) -> None:
+    def test_late_runs_recover_the_previous_day_once(self) -> None:
+        for instant, expected in [
+            ('2026-12-22T02:48:05+08:00', ['2026-12-21-daily.md', '2026-12-21-weekly.md']),
+            ('2026-12-23T00:15:06+08:00', ['2026-12-22-daily.md']),
+            ('2026-12-23T00:36:46+08:00', []),
+            ('2026-12-23T01:23:15+08:00', []),
+        ]:
+            with self.subTest(instant=instant):
+                due = scheduled_periods(ALL, self.archive, now=lambda: datetime.fromisoformat(instant),
+                                        wait=lambda _: self.fail('跨日补跑不应等待'))
+                self.assertEqual([period.filename for period in due], expected)
+                for period in due:
+                    save(self.archive, period, '已归档')
+
+    def test_date_boundaries(self) -> None:
         for instant, expected in [
             ('2024-12-30T09:00:00Z', ['2024-12-30-daily.md', '2024-12-30-weekly.md']),
             ('2024-12-31T15:59:59Z', ['2024-12-31-daily.md']),
-            ('2024-12-31T16:00:00Z', []),
+            ('2024-12-31T16:00:00Z', ['2024-12-31-daily.md']),
+            ('2025-01-01T16:01:00Z', ['2025-01-01-daily.md', '2025-01-01-monthly.md']),
             ('2025-01-01T09:00:00Z', ['2025-01-01-daily.md', '2025-01-01-monthly.md']),
             ('2025-02-01T09:00:00Z', ['2025-02-01-daily.md', '2025-02-01-monthly.md']),
         ]:

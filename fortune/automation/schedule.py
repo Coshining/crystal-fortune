@@ -1,7 +1,7 @@
 import logging
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..settings import ScheduleSettings
@@ -14,14 +14,14 @@ def scheduled_periods(schedule: ScheduleSettings | None, archive: Path, *,
                       wait: Callable[[float], None] = time.sleep) -> list[Period]:
     current = now().astimezone(SHANGHAI)
     target = current.replace(hour=17, minute=0, second=0, microsecond=0)
-    delay = (target - current).total_seconds()
     logging.info('定时检查：北京时间 %s', current.isoformat())
-    # 昨日事件可能在午夜后才派发，不能提前生成新一天的报告。
-    if delay > 600:
-        logging.warning('尚未进入当天的预热窗口，跳过过期事件')
-        return []
+    # 与 daily.yml 的 16:50 预热对应。此前派发的任务只检查昨日，不提前采集今日。
+    if current < target - timedelta(minutes=10):
+        target -= timedelta(days=1)
+        logging.info('跨日检查：仅补 %s 缺失的报告', target.date())
 
-    due = plan(current.date(), 'auto', schedule)
+    delay = (target - current).total_seconds()
+    due = plan(target.date(), 'auto', schedule)
     missing = [period for period in due if not (archive / period.filename).is_file()]
     if missing and delay > 0:
         logging.info('等待 %.1f 秒至北京时间 17:00', delay)
