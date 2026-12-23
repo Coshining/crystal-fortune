@@ -13,6 +13,8 @@
 
 有热点时，`basis` 至少要引用一个真实编号，例如 `【H1】`。漏引或任一字段出现无效编号时，本次回答记为 `rejected`，在剩余次数内携带修正要求重试。无热点时不要求引用，也不能虚构编号。
 
+程序统一附加免责声明。发布校验按字段和短句检查，允许“不宣称助眠效果”“水晶不能替代治疗或急救”等明确否定，不豁免同一字段里的其他功效承诺。普通日志中的拒绝原因示例：`recommendations[1].wear：功效词「助眠」`，下标从 0 开始。不会把回答原句或网址写入普通日志。规则只识别有限句式，不是完整的语义判断。
+
 每次启动按文件写入时间清理超过 30 天的记录，同日补跑不会覆盖上次的 AI 归档。`logs/` 已由 Git 忽略。归档会遮盖已知密钥、非公开地址和常见凭据，仍可能包含业务或个人信息，分享前请人工复核。
 
 ## Fork 后手动归档
@@ -79,6 +81,7 @@ ai:
   auth: bearer
   timeout_seconds: 90
   attempts: 3
+  validation_attempts: 3
 ```
 
 2. 本地复制 `.env.example` 为 `.env`，仅填写密钥。非空系统环境变量 `AI_API_KEY` 优先于本地密钥。CI 使用同名 GitHub Secret。更换服务商时请同步更换密钥。
@@ -92,6 +95,8 @@ AI_API_KEY=替换为该服务的密钥
 - 地址保留服务商要求的版本路径，程序自动追加 `/chat/completions`。也可直接填写以该路径结尾的完整地址。远程服务使用 HTTPS，本机回环地址可用 HTTP。
 - 默认 `bearer` 发送 `Authorization: Bearer …`。`api-key` 或 `x-api-key` 直接使用相应的请求头；`none` 不发送任何密钥。更换服务商时请一起更换密钥。
 - 迁移旧配置：将原顶层模型参数或环境变量 `AI_BASE_URL`、`AI_MODEL`、`AI_AUTH` 的值移入 `config.yaml` 的 `ai` 节点，并将 `OPENAI_API_KEY` 改名为 `AI_API_KEY`。旧变量不再生效，程序不会自动选择服务商。
-- 超时、尝试次数和可选的 `temperature`、`max_tokens` 在 `config.yaml` 设置。未配置的可选参数不发送。模型需能容纳整合提示词，并在非流式 `choices[0].message.content` 中返回符合约定的 JSON。只提供其他原生协议的服务需开启兼容模式。
+- `attempts` 限制每份报告的服务失败次数（超时、网络错误、HTTP 408、429、5xx 或服务响应结构异常）；鉴权失败等不可重试的 HTTP 错误立即停止。`validation_attempts` 限制回答格式或文案被拒次数，省略时沿用 `attempts`。两项均为 1–5，独立累计，任一达到上限即停止。
+- 每份报告最多请求 `attempts + validation_attempts - 1` 次。两项均为 3 时，连续 3 次 504 就会停止；若前两次 504、第三次文案被拒，仍可修正，最多共 5 次请求。修正会重新请求完整 JSON，可能增加耗时和费用。使用配置快照时，只有需要单独调整校验上限才需同步 `REPORT_CONFIG_YAML`。
+- 超时和可选的 `temperature`、`max_tokens` 在 `config.yaml` 设置。未配置的可选参数不发送。模型需能容纳整合提示词，并在非流式 `choices[0].message.content` 中返回符合约定的 JSON。只提供其他原生协议的服务需开启兼容模式。
 
 `prompt.txt` 载入整合版提示词和输出结构。`fortune/collectors.py` 提供观测和缺失项，`fortune/analyzer.py` 请求模型，`fortune/report.py` 校验并排版。报告在 `reports/`，运行日志在 `logs/`。内容校验只覆盖常见违规表达，公开分享前请复核。
