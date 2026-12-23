@@ -35,7 +35,8 @@ jobs:
       artifact: ${{ steps.files.outputs.artifact }}
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    # 预热最多 10 分钟；三周期各 5 次请求、每次等首包 180 秒，共需 45 分钟。
+    # 默认配置下，三周期各 5 次请求、每次等首包 180 秒，合计 45 分钟。
+    # 总时限包含最多 10 分钟预热；调高重试次数或读取超时可能提前触及时限。
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
