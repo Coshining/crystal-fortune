@@ -38,6 +38,8 @@ def analyze(facts: Observations, settings: AISettings, key: SecretStr | None,
             client: httpx.Client, period: Period) -> Report:
     endpoint = settings.endpoint()
     headers = settings.headers(key)
+    timeout = settings.request_timeout()
+    logging.info('AI 响应读取超时：%g 秒', timeout.read)
     knowledge = Path('docs/水晶运势-每日分析提示词-整合版.md').read_text(encoding='utf-8')
     template = Path('prompt.txt').read_text(encoding='utf-8-sig')
     output = Daily if period.kind == 'daily' else Extended
@@ -69,7 +71,7 @@ def analyze(facts: Observations, settings: AISettings, key: SecretStr | None,
         reason: str | None = '分析意外中断'
         outcome: Literal['success', 'rejected', 'error'] = 'error'
         try:
-            response = client.post(endpoint, headers=headers, content=payload, timeout=settings.timeout_seconds)
+            response = client.post(endpoint, headers=headers, content=payload, timeout=timeout)
             status = response.status_code
             response.raise_for_status()
             result = Completion.model_validate_json(response.content)

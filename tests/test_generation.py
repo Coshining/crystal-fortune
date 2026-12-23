@@ -114,6 +114,19 @@ class GenerationTests(TestCase):
         self.assertEqual([r.http_status for r in records], [504, 504, 200, 200])
         self.assertTrue(Path('outbox/2026-12-23-daily.md').is_file())
 
+    def test_model_read_timeout_with_deployed_config(self) -> None:
+        for base, override, expected in [(90, None, 180), (240, None, 240), (90, 210, 210)]:
+            config = CONFIG.replace('timeout_seconds: 1', f'timeout_seconds: {base}')
+            if override is not None:
+                config = config.replace('  attempts:', f'  read_timeout_seconds: {override}\n  attempts:')
+            with self.subTest(base=base, override=override), \
+                 patch.dict(os.environ, GITHUB_ACTIONS='true', REPORT_CONFIG_YAML=config), \
+                 patch.object(httpx.Client, 'post', return_value=model_response()) as model:
+                self.assertEqual(self.invoke('--date', '2026-12-23'), 0)
+                timeout = model.call_args.kwargs['timeout']
+                self.assertEqual(timeout.read, expected)
+                self.assertEqual((timeout.connect, timeout.write, timeout.pool), (base, base, base))
+
     def test_retry_limits_preserve_existing_report(self) -> None:
         config = CONFIG.replace('attempts: 1', 'attempts: 3\n  validation_attempts: 2')
         report = Path('outbox/2026-12-23-daily.md')
