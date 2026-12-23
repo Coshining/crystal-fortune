@@ -23,6 +23,7 @@ permissions:
 
 env:
   DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+  REPORT_PERIOD: ${{ github.event_name == 'schedule' && 'auto' || inputs.period }}
 
 concurrency:
   group: crystal-reports
@@ -51,7 +52,6 @@ jobs:
           key: skyfield-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
       - name: 采集、分析与校验
         env:
-          REPORT_PERIOD: ${{ github.event_name == 'schedule' && 'auto' || inputs.period }}
           REPORT_DATE: ${{ inputs.period != 'auto' && inputs.date || '' }}
           REPORT_CONFIG_YAML: ${{ secrets.REPORT_CONFIG_YAML }}
           AI_API_KEY: ${{ secrets.AI_API_KEY }}

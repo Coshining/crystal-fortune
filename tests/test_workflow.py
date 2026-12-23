@@ -34,6 +34,11 @@ class Concurrency(BaseModel):
 class Workflow(BaseModel):
     on: Events
     concurrency: Concurrency
+    env: 'WorkflowEnv'
+
+
+class WorkflowEnv(BaseModel):
+    REPORT_PERIOD: str
 
 
 class WorkflowTests(TestCase):
@@ -44,7 +49,7 @@ class WorkflowTests(TestCase):
                               ['50 8 * * *', '0 9 * * *', '0 10 * * *'])
         self.assertEqual(workflow.concurrency.group, 'crystal-reports')
         self.assertFalse(workflow.concurrency.cancel_in_progress)
-        self.assertIn("${{ github.event_name == 'schedule' && 'auto' || inputs.period }}", content)
+        self.assertEqual(workflow.env.REPORT_PERIOD, "${{ github.event_name == 'schedule' && 'auto' || inputs.period }}")
         self.assertNotIn('github.event.schedule ==', content)
         self.assertIn('options: [daily, weekly, monthly, auto]', content)
         self.assertIn('fetch-depth: 0', content)
@@ -76,23 +81,15 @@ class ArchiveTests(TestCase):
     def setUp(self) -> None:
         self.env = os.environ.copy()
         self.env.update(GIT_CONFIG_COUNT='0', GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
-                        GITHUB_REF='refs/heads/main', DEFAULT_BRANCH='main', GITHUB_OUTPUT='output')
-
-    def git(self, *args: str) -> str:
-        return subprocess.check_output(['git', *args], cwd=self.root, env=self.env, text=True, timeout=30).strip()
-
-    def run_script(self, mode: str) -> None:
-        result = subprocess.run([bash_path(), 'scripts/archive.sh', mode], cwd=self.root,
-                                env=self.env, capture_output=True, timeout=30)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_report_branch_migration_and_duplicate(self) -> None:
+                        GITHUB_REF='refs/heads/main', DEFAULT_BRANCH='main', GITHUB_OUTPUT='output',
+                        GITHUB_EVENT_NAME='schedule', REPORT_PERIOD='auto')
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        self.remote = self.root / 'remote.git'
         self.git('init', '-q', '-b', 'main')
         self.git('init', '--bare', '-q', '-b', 'main', 'remote.git')
-        self.git('remote', 'add', 'origin', (self.root / 'remote.git').as_posix())
+        self.git('remote', 'add', 'origin', self.remote.as_posix())
         (self.root / 'scripts').mkdir()
         script = ROOT / 'scripts/archive.sh'
         (self.root / 'scripts/archive.sh').write_bytes(script.read_bytes().replace(b'\r\n', b'\n'))
@@ -101,23 +98,70 @@ class ArchiveTests(TestCase):
         self.git('add', 'reports', 'scripts')
         self.git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'initial')
         self.git('push', '-q', 'origin', 'main')
-        main = self.git('rev-parse', 'HEAD')
-        remote = self.root / 'remote.git'
+        self.main = self.git('rev-parse', 'HEAD')
+
+    def git(self, *args: str) -> str:
+        return subprocess.check_output(['git', *args], cwd=self.root, env=self.env, text=True, timeout=30).strip()
+
+    def run_script(self, *args: str) -> None:
+        result = subprocess.run([bash_path(), 'scripts/archive.sh', *args], cwd=self.root,
+                                env=self.env, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def checkout(self, attempt: str, *, shallow: bool = True) -> None:
+        self.root = self.remote.parent / attempt
+        self.root.mkdir()
+        options = ['--no-local', '--depth=1'] if shallow else []
+        self.git('clone', '-q', *options, str(self.remote), '.')
+        if shallow:
+            self.assertEqual(self.git('rev-parse', '--is-shallow-repository'), 'true')
+            (self.root / 'outbox').mkdir()
+
+    def archived(self, *args: str) -> str:
+        return self.git('--git-dir', self.remote.as_posix(), *args)
+
+    def test_report_branch_migration_and_duplicate(self) -> None:
         name = '2026-12-23-daily.md'
         for attempt in ('first', 'repeat', 'update'):
-            self.root = remote.parent / attempt
-            self.root.mkdir()
-            self.git('clone', '-q', str(remote), '.')
+            self.checkout('generate-' + attempt, shallow=False)
             self.run_script('load')
             if attempt != 'first':
                 self.assertEqual((self.root / 'reports' / name).read_text(), 'new')
-            (self.root / 'outbox').mkdir()
+            self.checkout(attempt)
+            if attempt == 'update':
+                self.env.update(GITHUB_EVENT_NAME='workflow_dispatch', REPORT_PERIOD='daily')
             (self.root / 'outbox' / name).write_text('updated' if attempt == 'update' else 'new')
             self.run_script('save')
             self.assertEqual((self.root / 'pending' / name).exists(), attempt == 'first')
-            self.assertEqual(self.git('ls-remote', 'origin', 'refs/heads/main').split()[0], main)
-            self.assertEqual(self.git('ls-tree', '-r', '--name-only', 'origin/reports').splitlines(),
+            self.assertEqual(self.archived('rev-parse', 'main'), self.main)
+            self.assertEqual(self.archived('ls-tree', '-r', '--name-only', 'reports').splitlines(),
                              ['reports/2026-12-20-daily.md', f'reports/{name}'])
             self.assertEqual((self.root / 'output').read_text().strip(),
-                             'revision=' + self.git('rev-parse', 'origin/reports'))
-            self.assertEqual(self.git('rev-list', '--count', 'origin/reports'), '2' if attempt == 'update' else '1')
+                             'revision=' + self.archived('rev-parse', 'reports'))
+            self.assertEqual(self.archived('rev-list', '--count', 'reports'), '2' if attempt == 'update' else '1')
+
+    def test_late_automatic_artifact_only_adds_missing_periods(self) -> None:
+        daily = '2026-12-21-daily.md'
+        weekly = '2026-12-21-weekly.md'
+        self.checkout('fallback')
+        (self.root / 'outbox' / daily).write_text('18:00')
+        self.run_script('save')
+        self.checkout('late')
+        for name in (daily, weekly):
+            (self.root / 'outbox' / name).write_text('17:00')
+        self.run_script('save')
+        self.assertEqual(self.archived('show', f'reports:reports/{daily}'), '18:00')
+        self.assertEqual(self.archived('show', f'reports:reports/{weekly}'), '17:00')
+        self.assertEqual([p.name for p in (self.root / 'pending').iterdir()], [weekly])
+
+    def test_old_workflow_without_period_only_fills_gaps(self) -> None:
+        self.env['ARCHIVE_BRANCH'] = self.env.pop('DEFAULT_BRANCH')
+        self.env.pop('REPORT_PERIOD')
+        self.env['GITHUB_EVENT_NAME'] = 'workflow_dispatch'
+        self.checkout('legacy')
+        for day in ('20', '23'):
+            (self.root / f'outbox/2026-12-{day}-daily.md').write_text('retry')
+        self.run_script()
+        self.assertEqual(self.archived('show', 'reports:reports/2026-12-20-daily.md'), 'old')
+        self.assertEqual(self.archived('show', 'reports:reports/2026-12-23-daily.md'), 'retry')
+        self.assertEqual([p.name for p in (self.root / 'pending').iterdir()], ['2026-12-23-daily.md'])

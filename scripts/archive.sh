@@ -25,6 +25,7 @@ esac
 
 # 独立索引只记录报告，既不切换运行代码，也不把主分支文件带进归档。
 export GIT_INDEX_FILE="$PWD/logs/archive.index"
+readonly report_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}-(daily|weekly|monthly)\.md$'
 parents=()
 remote=$(git ls-remote --heads origin "$ref")
 if [[ -n $remote ]]; then
@@ -36,17 +37,23 @@ else
   git read-tree --empty
   for legacy in reports/*.md; do
     [[ -f $legacy ]] || continue
-    [[ ! -L $legacy && ${legacy##*/} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-(daily|weekly|monthly)\.md$ ]]
+    [[ ! -L $legacy && ${legacy##*/} =~ $report_re ]]
     git add -- "$legacy"
   done
 fi
 mkdir pending
 for file in outbox/*.md; do
   name=${file##*/}
-  [[ $name =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-(daily|weekly|monthly)\.md$ ]]
+  [[ $name =~ $report_re ]]
+  period=${BASH_REMATCH[1]}
   [[ -s $file && ! -L $file && ! -L reports/$name ]]
-  if ! git ls-files --error-unmatch -- "reports/$name" >/dev/null 2>&1; then
+  # 归档重试时兜底任务可能已经写入。旧工作流未传周期，也只允许补缺。
+  existing=$(git ls-files -- "reports/$name")
+  if [[ -z $existing ]]; then
     cp -- "$file" "pending/$name"
+  elif [[ ${GITHUB_EVENT_NAME:-} != workflow_dispatch || ${REPORT_PERIOD:-} != "$period" ]]; then
+    echo "跳过已归档报告：$name"
+    continue
   fi
   cp -- "$file" "reports/$name"
   git add -- "reports/$name"
