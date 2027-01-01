@@ -4,6 +4,7 @@ ai:
   model: ""
   auth: bearer  # bearer、api-key、x-api-key 或 none（免密）
   timeout_seconds: 90
+  read_timeout_seconds: 180
   attempts: 3
   # 不配置时由服务商决定，按模型能力启用。
   # temperature: 0.7
